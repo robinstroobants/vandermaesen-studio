@@ -23,7 +23,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 # Zodra je de GitHub repo aanmaakt, vul je hier de raw base URL in voor 1-klik updates bij Nick:
 GITHUB_RAW_BASE_URL = os.environ.get(
     "VDM_UPDATE_URL",
@@ -2151,6 +2151,20 @@ def generate_dynamics_fo_export(customers=None, bron_path=None, out_dir=None, se
             sh_root = ET.fromstring(z.read(sheet_targets[sh_name]))
             rmap = build_row_map(sh_root)
 
+            explicit_unit_keys = set()
+            if sh_name in ("DS 2D", "PREST 3D", "VPZ", "VPI", "VPUB"):
+                for _r_idx, (_, _cmap) in rmap.items():
+                    if _r_idx < 8:
+                        continue
+                    _art = str(get_cell_val(_cmap.get("A"), ssm) or "").strip()
+                    if not re.match(r"^[PE]\d{5,7}$", _art):
+                        continue
+                    _q = get_cell_float(_cmap.get("E"), ssm)
+                    _p = get_cell_float(_cmap.get("F"), ssm)
+                    if _q is not None and _p is not None and int(_q) == 1:
+                        _cfg = map_d365fo_config(str(get_cell_val(_cmap.get("B"), ssm) or "").strip(), sh_name, _art)
+                        explicit_unit_keys.add((_art, _cfg))
+
             for r_idx in sorted(rmap.keys()):
                 if r_idx < 8:
                     continue
@@ -2184,7 +2198,8 @@ def generate_dynamics_fo_export(customers=None, bron_path=None, out_dir=None, se
                     q_pak = get_cell_float(cmap.get("E"), ssm)
                     p_pak = get_cell_float(cmap.get("F"), ssm)
                     if q_pak is not None and p_pak is not None:
-                        if int(q_pak) > 1:
+                        _d365_cfg_peek = map_d365fo_config(cfg_raw, sh_name, art_nr)
+                        if int(q_pak) > 1 and (art_nr, _d365_cfg_peek) not in explicit_unit_keys:
                             s0 = (1, round(p_pak * 1.05, 6))
                         s1 = (int(q_pak), round(p_pak, 6))
                 elif sh_name in ("SP", "SKP", "VPB", "RP SCHETS", "RP PRES", "PK", "PK DS", "SLOTEN"):
@@ -2213,7 +2228,8 @@ def generate_dynamics_fo_export(customers=None, bron_path=None, out_dir=None, se
                     p3 = get_cell_float(cmap.get("H"), ssm)
                     p5 = get_cell_float(cmap.get("I"), ssm)
                     if per_pal is not None and p1 is not None:
-                        s0 = (1, round(p1 * 1.05, 6))
+                        if int(per_pal) > 1:
+                            s0 = (1, round(p1 * 1.05, 6))
                         s1 = (int(per_pal), round(p1, 6))
                         if p3 is not None:
                             s2 = (int(per_pal * 3), round(p3, 6))
