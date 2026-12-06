@@ -22,7 +22,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 # Zodra je de GitHub repo aanmaakt, vul je hier de raw base URL in voor 1-klik updates bij Nick:
 GITHUB_RAW_BASE_URL = os.environ.get(
     "VDM_UPDATE_URL",
@@ -54,6 +54,7 @@ ET.register_namespace("r", NS_REL)
 ET.register_namespace("mc", "http://schemas.openxmlformats.org/markup-compatibility/2006")
 ET.register_namespace("x14ac", "http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac")
 ET.register_namespace("x15", "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main")
+ET.register_namespace("x16r2", "http://schemas.microsoft.com/office/spreadsheetml/2015/02/main")
 ET.register_namespace("xr", "http://schemas.microsoft.com/office/spreadsheetml/2014/revision")
 ET.register_namespace("xr2", "http://schemas.microsoft.com/office/spreadsheetml/2015/revision2")
 ET.register_namespace("xr3", "http://schemas.microsoft.com/office/spreadsheetml/2016/revision3")
@@ -614,6 +615,8 @@ def parse_voorwaarden_excel(xlsx_path=VOORWAARDEN_PATH):
         current_group = "STANDAARD_ROOD"
 
         for r in sh_xml.findall(".//main:row", ns):
+            if str(r.attrib.get("hidden", "")).strip().lower() in ("1", "true"):
+                continue
             r_idx = int(r.attrib.get("r"))
             if r_idx <= 3:
                 continue
@@ -1165,10 +1168,13 @@ class SharedStringsManager:
         t.text = text
         return idx
 
-    def to_bytes(self):
-        self.root.set("count", str(len(self.strings)))
+    def to_bytes(self, total_refs=None):
+        if total_refs is not None:
+            self.root.set("count", str(int(total_refs)))
+        elif "count" in self.root.attrib:
+            del self.root.attrib["count"]
         self.root.set("uniqueCount", str(len(self.strings)))
-        return ET.tostring(self.root, encoding="utf-8", xml_declaration=True)
+        return serialize_ooxml_part(self.root)
 
 
 def get_cell_val(c_el, ssm):
@@ -1229,7 +1235,86 @@ def build_row_map(sh_root):
     return rmap
 
 
-def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, settings=None):
+def _color_attrib_key(attrib):
+    if not attrib:
+        return None
+    rgb = (attrib.get("rgb") or "").upper()
+    theme = attrib.get("theme")
+    tint = attrib.get("tint")
+    indexed = attrib.get("indexed")
+    if rgb:
+        return ("rgb", rgb[-6:] if len(rgb) >= 6 else rgb)
+    if theme is not None:
+        return ("theme", str(theme), f"{float(tint):.4f}" if tint is not None else "")
+    if indexed is not None:
+        return ("indexed", str(indexed))
+    return None
+
+
+def _is_dark_rgb(rgb_hex):
+    s = (rgb_hex or "").strip().lstrip("#").upper()
+    if len(s) == 8:
+        s = s[2:]
+    if len(s) != 6:
+        return False
+    try:
+        r, g, b = int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    except ValueError:
+        return False
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    return lum < 145.0
+
+
+def _ensure_welkom_fill_style(tab_color_attrib, fill_key_to_style, plain_style_a, light_xf_idx, dark_xf_idx, styles_ctx):
+    """Zoek of maak een celstijl voor het Welkom-tabbladlabel met exact dezelfde kleur als het tabblad."""
+    ckey = _color_attrib_key(tab_color_attrib)
+    if ckey is None:
+        return plain_style_a
+    if ckey in fill_key_to_style:
+        return fill_key_to_style[ckey]
+    if styles_ctx is None or styles_ctx.get("root") is None:
+        return light_xf_idx or plain_style_a
+
+    styles_root = styles_ctx["root"]
+    fills_el = styles_root.find(f"{{{NS_MAIN}}}fills")
+    xfs_el = styles_root.find(f"{{{NS_MAIN}}}cellXfs")
+    if fills_el is None or xfs_el is None:
+        return light_xf_idx or plain_style_a
+
+    # 1. Voeg een solid patternFill met exact de tabbladkleur toe
+    new_fill = ET.SubElement(fills_el, f"{{{NS_MAIN}}}fill")
+    pf = ET.SubElement(new_fill, f"{{{NS_MAIN}}}patternFill", {"patternType": "solid"})
+    fg_attrib = {}
+    for k in ("rgb", "theme", "tint", "indexed"):
+        if k in tab_color_attrib:
+            fg_attrib[k] = tab_color_attrib[k]
+    ET.SubElement(pf, f"{{{NS_MAIN}}}fgColor", fg_attrib)
+    ET.SubElement(pf, f"{{{NS_MAIN}}}bgColor", {"indexed": "64"})
+    new_fill_id = len(fills_el) - 1
+    fills_el.set("count", str(len(fills_el)))
+
+    # 2. Kloon de passende Welkom-stijl (witte tekst op donkere kleur zoals rood, zwarte tekst op lichte kleur)
+    use_dark = bool(ckey[0] == "rgb" and _is_dark_rgb(ckey[1]))
+    tmpl_idx_str = dark_xf_idx if (use_dark and dark_xf_idx is not None) else (light_xf_idx or dark_xf_idx)
+    xfs_list = list(xfs_el)
+    if tmpl_idx_str is not None and int(tmpl_idx_str) < len(xfs_list):
+        base_xf = xfs_list[int(tmpl_idx_str)]
+        new_xf = ET.fromstring(ET.tostring(base_xf, encoding="utf-8"))
+    else:
+        new_xf = ET.Element(f"{{{NS_MAIN}}}xf", {"numFmtId": "0", "fontId": "0", "borderId": "0", "xfId": "0"})
+    new_xf.set("fillId", str(new_fill_id))
+    new_xf.set("applyFill", "1")
+    xfs_el.append(new_xf)
+    new_xf_idx = str(len(xfs_el) - 1)
+    xfs_el.set("count", str(len(xfs_el)))
+
+    styles_ctx["modified"] = True
+    fill_key_to_style[ckey] = new_xf_idx
+    return new_xf_idx
+
+
+def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, settings=None,
+                            sheet_tab_colors=None, styles_ctx=None, ordered_tabs=None):
     rmap = build_row_map(sh_root)
     klantnaam = customer["klantnaam"].replace(" (SPECIALS)", "").replace(" (STANDAARD_ROOD)", "")
     dvars = get_date_variables((settings or {}).get("ingangsdatum_iso", "2026-06-01"))
@@ -1239,10 +1324,74 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
             set_cell_string(rmap[6][1]["C"], klantnaam, ssm)
         if 7 in rmap and "I" in rmap[7][1]:
             set_cell_string(rmap[7][1]["I"], f"Vanaf {dvars['ingangsdatum_ddmmyyyy']}", ssm)
-        active_tabs = [t for t in customer["tabbladen"] if t != "Welkom"]
+        active_tabs = list(ordered_tabs) if ordered_tabs is not None else [t for t in customer["tabbladen"] if t != "Welkom"]
         sheet_data = sh_root.find(f"{{{NS_MAIN}}}sheetData")
-        style_a = rmap.get(9, (None, {}))[1].get("A").attrib.get("s") if 9 in rmap and "A" in rmap[9][1] else None
-        style_b = rmap.get(9, (None, {}))[1].get("B").attrib.get("s") if 9 in rmap and "B" in rmap[9][1] else None
+
+        # Lees de originele kleur- en tekststijlen van de Welkom-rijen (r >= 9) vóór we ze heropbouwen
+        default_style_a = rmap.get(9, (None, {}))[1].get("A").attrib.get("s") if 9 in rmap and "A" in rmap[9][1] else None
+        default_style_b = rmap.get(9, (None, {}))[1].get("B").attrib.get("s") if 9 in rmap and "B" in rmap[9][1] else None
+        plain_style_a = None
+        light_xf_idx = None
+        dark_xf_idx = None
+        fill_key_to_style = {}
+        orig_tab_style_a = {}
+        orig_tab_style_b = {}
+
+        styles_root = (styles_ctx or {}).get("root")
+        fills_list = list(styles_root.find(f"{{{NS_MAIN}}}fills")) if styles_root is not None and styles_root.find(f"{{{NS_MAIN}}}fills") is not None else []
+        xfs_list = list(styles_root.find(f"{{{NS_MAIN}}}cellXfs")) if styles_root is not None and styles_root.find(f"{{{NS_MAIN}}}cellXfs") is not None else []
+        fonts_list = list(styles_root.find(f"{{{NS_MAIN}}}fonts")) if styles_root is not None and styles_root.find(f"{{{NS_MAIN}}}fonts") is not None else []
+
+        def _norm_code(code):
+            return re.sub(r"\s+", "", (code or "").upper())
+
+        for r_idx in sorted(rmap.keys()):
+            if r_idx < 9:
+                continue
+            _, cmap = rmap[r_idx]
+            c_a = cmap.get("A")
+            c_b = cmap.get("B")
+            if c_a is None:
+                continue
+            sa = c_a.attrib.get("s")
+            sb = c_b.attrib.get("s") if c_b is not None else None
+            b_txt = get_cell_val(c_b, ssm) or ""
+            m_code = re.search(r"\(([^()]+)\)\s*$", b_txt.strip())
+            if m_code:
+                nc = _norm_code(m_code.group(1))
+                if sa:
+                    orig_tab_style_a[nc] = sa
+                if sb:
+                    orig_tab_style_b[nc] = sb
+            if sa and sa.isdigit() and int(sa) < len(xfs_list):
+                xf = xfs_list[int(sa)]
+                fid = int(xf.attrib.get("fillId", "0"))
+                fontid = int(xf.attrib.get("fontId", "0"))
+                pf = fills_list[fid].find(f"{{{NS_MAIN}}}patternFill") if fid < len(fills_list) else None
+                pt = pf.attrib.get("patternType") if pf is not None else None
+                fg = pf.find(f"{{{NS_MAIN}}}fgColor") if pf is not None else None
+                if pt == "solid" and fg is not None:
+                    ckey = _color_attrib_key(fg.attrib)
+                    if ckey and ckey not in fill_key_to_style:
+                        fill_key_to_style[ckey] = sa
+                    # Bepaal of dit een licht-achtergrond (zwarte tekst) of donker-achtergrond (witte tekst) sjabloon is
+                    fcol = fonts_list[fontid].find(f"{{{NS_MAIN}}}color") if fontid < len(fonts_list) else None
+                    is_white_font = False
+                    if fcol is not None:
+                        if fcol.attrib.get("theme") == "0":
+                            is_white_font = True
+                        elif (fcol.attrib.get("rgb") or "").upper().endswith("FFFFFF"):
+                            is_white_font = True
+                    if is_white_font and dark_xf_idx is None:
+                        dark_xf_idx = sa
+                    elif not is_white_font and light_xf_idx is None:
+                        light_xf_idx = sa
+                elif get_cell_val(c_a, ssm) and plain_style_a is None:
+                    plain_style_a = sa
+
+        if plain_style_a is None:
+            plain_style_a = default_style_a
+
         for r_idx in list(rmap.keys()):
             if r_idx >= 9:
                 sheet_data.remove(rmap[r_idx][0])
@@ -1250,12 +1399,21 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
             r_num = 7 + idx * 2
             r_el = ET.SubElement(sheet_data, f"{{{NS_MAIN}}}row", {"r": str(r_num), "spans": "1:9"})
             c_a = ET.SubElement(r_el, f"{{{NS_MAIN}}}c", {"r": f"A{r_num}"})
-            if style_a:
-                c_a.set("s", style_a)
+            nc = _norm_code(t_name)
+            if sheet_tab_colors is not None and t_name in sheet_tab_colors:
+                tab_col = sheet_tab_colors[t_name]
+                row_style_a = _ensure_welkom_fill_style(
+                    tab_col, fill_key_to_style, plain_style_a, light_xf_idx, dark_xf_idx, styles_ctx
+                )
+            else:
+                row_style_a = orig_tab_style_a.get(nc, default_style_a)
+            if row_style_a:
+                c_a.set("s", row_style_a)
             set_cell_string(c_a, f"Tabblad {idx}", ssm)
             c_b = ET.SubElement(r_el, f"{{{NS_MAIN}}}c", {"r": f"B{r_num}"})
-            if style_b:
-                c_b.set("s", style_b)
+            row_style_b = orig_tab_style_b.get(nc, default_style_b)
+            if row_style_b:
+                c_b.set("s", row_style_b)
             set_cell_string(c_b, ALL_TAB_LABELS.get(t_name, t_name), ssm)
         return
 
@@ -1520,6 +1678,15 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
         f_el = f_parent.find(f"{{{NS_MAIN}}}f")
         if f_el is not None:
             f_parent.remove(f_el)
+            if "cm" in f_parent.attrib:
+                del f_parent.attrib["cm"]
+            if f_parent.attrib.get("t") == "str":
+                v_el = f_parent.find(f"{{{NS_MAIN}}}v")
+                if v_el is not None and v_el.text is not None:
+                    f_parent.set("t", "s")
+                    v_el.text = str(ssm.get_or_add(v_el.text))
+                else:
+                    del f_parent.attrib["t"]
 
 
 def generate_customer_workbook(customer, bron_path=None, out_dir=None, settings=None):
@@ -1608,18 +1775,36 @@ def generate_customer_workbook(customer, bron_path=None, out_dir=None, settings=
             elif pn.startswith("xl/worksheets/sheet") and pn not in kept_sheet_targets:
                 ct_root.remove(ov)
 
+        styles_ctx = {"root": ET.fromstring(zin.read("xl/styles.xml")), "modified": False} if "xl/styles.xml" in zin.namelist() else None
         modified_sheets_bytes = {}
         rp_netto_map = {}
 
         sheet_order = sorted(
             [(sh_el.attrib.get("name"), "xl/" + rid_to_target[sh_el.attrib.get(f"{{{NS_REL}}}id")].lstrip("/"))
              for sh_el in sheets_el.findall(f"{{{NS_MAIN}}}sheet")],
-            key=lambda x: (0 if x[0] == "RP" else 1),
+            key=lambda x: (0 if x[0] == "RP" else (2 if x[0] == "Welkom" else 1)),
         )
 
+        # Lees vooraf de tabbladkleuren (<sheetPr><tabColor>) van elk behouden tabblad uit
+        parsed_sheets = {}
+        sheet_tab_colors = {}
         for sh_name, target_path in sheet_order:
             sh_root = ET.fromstring(zin.read(target_path))
-            apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, settings=settings)
+            parsed_sheets[target_path] = sh_root
+            tc_el = sh_root.find(f"{{{NS_MAIN}}}sheetPr/{{{NS_MAIN}}}tabColor")
+            sheet_tab_colors[sh_name] = dict(tc_el.attrib) if tc_el is not None else None
+
+        ordered_tabs = [n for n in kept_sheet_names if n != "Welkom"]
+        total_shared_refs = 0
+        for sh_name, target_path in sheet_order:
+            sh_root = parsed_sheets[target_path]
+            apply_customer_to_sheet(
+                sh_name, sh_root, customer, ssm, rp_netto_map, settings=settings,
+                sheet_tab_colors=sheet_tab_colors, styles_ctx=styles_ctx, ordered_tabs=ordered_tabs,
+            )
+            for c_el in sh_root.iter(f"{{{NS_MAIN}}}c"):
+                if c_el.attrib.get("t") == "s":
+                    total_shared_refs += 1
             modified_sheets_bytes[target_path] = serialize_ooxml_part(sh_root)
 
         with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zout:
@@ -1640,7 +1825,9 @@ def generate_customer_workbook(customer, bron_path=None, out_dir=None, settings=
                 elif fn == "[Content_Types].xml":
                     zout.writestr(fn, serialize_ooxml_part(ct_root, default_ns=NS_CT))
                 elif fn == "xl/sharedStrings.xml":
-                    zout.writestr(fn, ssm.to_bytes())
+                    zout.writestr(fn, ssm.to_bytes(total_refs=total_shared_refs))
+                elif fn == "xl/styles.xml" and styles_ctx is not None and styles_ctx["modified"]:
+                    zout.writestr(fn, serialize_ooxml_part(styles_ctx["root"]))
                 elif fn in modified_sheets_bytes:
                     zout.writestr(fn, modified_sheets_bytes[fn])
                 else:

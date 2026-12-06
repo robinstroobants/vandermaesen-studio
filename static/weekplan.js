@@ -8,6 +8,11 @@ let WP_MAP = null;
 let WP_MAP_LAYERS = [];
 let WP_MAP_DAY_FILTER = 0; // 0 = alle dagen
 let WP_DRAG_STOP_ID = null;
+let WP_SELECTED_DAY_EDITOR = null; // 1..5 of null
+let WP_DAY_DRAFT = null;
+let WP_EDIT_DRIVERS = [];
+let WP_EDIT_CLOSURES = [];
+let WP_EXPANDED_DRIVER_RULES = new Set();
 
 const WP_LOAD_LABELS = {
   1: '1/6 (klein)',
@@ -56,6 +61,25 @@ function wpTimeInputToMin(val, fallback) {
   return h * 60 + m;
 }
 
+function wpOptMinToTimeInput(m) {
+  if (m == null || m === '') return '';
+  return wpMinToTimeInput(m);
+}
+
+function wpOptTimeInputToMin(val) {
+  if (!val || !String(val).includes(':')) return null;
+  const [h, m] = String(val).split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return null;
+  return h * 60 + m;
+}
+
+function wpFormatTwLabel(openMin, closeMin) {
+  if (openMin != null && closeMin != null) return `${wpMinToTimeInput(openMin)}–${wpMinToTimeInput(closeMin)}`;
+  if (openMin != null) return `vanaf ${wpMinToTimeInput(openMin)}`;
+  if (closeMin != null) return `tot ${wpMinToTimeInput(closeMin)}`;
+  return '';
+}
+
 async function loadWeekplanState() {
   try {
     const res = await fetch('/api/weekplan/state');
@@ -85,6 +109,7 @@ function renderWeekplanView() {
   if (!WP_STATE) return;
   renderWpHealthBadge();
   renderWpKpis();
+  renderWpWeekBar();
   renderWpCards();
   renderWpResults();
   if (typeof updateHubSummary === 'function') updateHubSummary();
@@ -111,6 +136,10 @@ function renderWpKpis() {
   const allowReload = !!(WP_STATE.settings && WP_STATE.settings.params && WP_STATE.settings.params.allow_reload);
   const withAddr = active.filter(i => i.has_address).length;
   const trucksEq = (totalUnits / cap).toFixed(1).replace('.', ',');
+  const rw = WP_STATE.resolved_week || {};
+  const activeDayCount = rw.active_day_count != null ? Number(rw.active_day_count) : 5;
+  const p = (WP_STATE.settings && WP_STATE.settings.params) || {};
+  const defTw = wpFormatTwLabel(p.default_delivery_open_min, p.default_delivery_close_min) || 'onbeperkt';
 
   const kpiEl = document.getElementById('wp-kpi-strip');
   if (!kpiEl) return;
@@ -123,17 +152,17 @@ function renderWpKpis() {
     <div class="wp-kpi">
       <div class="wp-kpi-label">Geschatte Vracht</div>
       <div class="wp-kpi-val">${totalUnits} vakjes (~${trucksEq} vrachten)</div>
-      <div class="wp-kpi-sub">Basis 5 ritten = ${5 * cap} vakjes${allowReload ? ' · Herladen actief' : ''}</div>
+      <div class="wp-kpi-sub">${activeDayCount} rijdag(en) = ${activeDayCount * cap} basis-vakjes${allowReload ? ' · Herladen actief' : ''}</div>
     </div>
     <div class="wp-kpi">
-      <div class="wp-kpi-label">Leveringsadressen</div>
+      <div class="wp-kpi-label">Leveringsadressen &amp; Uren</div>
       <div class="wp-kpi-val" style="color:${withAddr === active.length ? 'var(--status-success)' : 'var(--status-warning)'}">${withAddr} / ${active.length} compleet</div>
-      <div class="wp-kpi-sub">${WP_ADDRESS_BOOK.length} adressen in VDM adresboek</div>
+      <div class="wp-kpi-sub">Standaard klanturen: ${wpEsc(defTw)} · ${WP_ADDRESS_BOOK.length} adressen</div>
     </div>
     <div class="wp-kpi">
       <div class="wp-kpi-label">EU 561/2006 Venster</div>
-      <div class="wp-kpi-val">${wpMinToTimeInput(WP_STATE.settings.params.earliest_depart_min)} – ${wpMinToTimeInput(WP_STATE.settings.params.latest_return_min)}</div>
-      <div class="wp-kpi-sub">Max ${WP_STATE.settings.params.allow_extended_drive_10h ? '9–10u' : '9u'} rijden · ${WP_STATE.settings.params.allow_reduced_rest_9h ? '9–11u' : '11u'} rust · 45m/4u30</div>
+      <div class="wp-kpi-val">${wpMinToTimeInput(p.earliest_depart_min)} – ${wpMinToTimeInput(p.latest_return_min)}</div>
+      <div class="wp-kpi-sub">Max ${p.allow_extended_drive_10h ? '9–10u' : '9u'} rijden · ${p.allow_reduced_rest_9h ? '9–11u' : '11u'} rust · 45m/4u30</div>
     </div>
   `;
 
@@ -141,6 +170,248 @@ function renderWpKpis() {
   if (btnOpt) {
     btnOpt.disabled = active.length === 0;
   }
+}
+
+// =========================================================================
+// WEEK- & CHAUFFEURSBALK (Ma–Vr · Feestdagen, Verlof & Dag-uitzonderingen)
+// =========================================================================
+
+function renderWpWeekBar() {
+  const wrap = document.getElementById('wp-weekbar-wrap');
+  if (!wrap || !WP_STATE) return;
+  const rw = WP_STATE.resolved_week;
+  if (!rw || !rw.days) {
+    wrap.innerHTML = '';
+    return;
+  }
+  const drivers = (WP_STATE.settings && WP_STATE.settings.drivers) || [];
+  const driverOpts = drivers.map(d =>
+    `<option value="${wpEsc(d.id)}"${d.id === rw.default_driver_id ? ' selected' : ''}>${wpEsc(d.name)}</option>`
+  ).join('');
+
+  const dayCardsHtml = rw.days.map(d => {
+    const isSel = WP_SELECTED_DAY_EDITOR === d.day;
+    let cls = 'wp-day-pill-card';
+    if (isSel) cls += ' is-selected';
+    if (d.status === 'holiday') cls += ' is-holiday';
+    else if (d.status === 'vacation') cls += ' is-vacation';
+    else if (d.status === 'off') cls += ' is-off';
+    else if (d.has_exception) cls += ' has-exception';
+
+    let bodyHtml = '';
+    if (d.status !== 'active') {
+      const bCls = d.status === 'holiday' ? 'holiday' : (d.status === 'vacation' ? 'vacation' : 'off');
+      const lbl = d.status === 'holiday'
+        ? `🇧🇪 ${d.status_label || 'Feestdag'}`
+        : (d.status === 'vacation' ? `Verlof` : (d.status_label || 'Geen rit'));
+      bodyHtml = `
+        <div class="wp-day-pill-badges">
+          <span class="wp-ex-badge ${bCls}">${wpEsc(lbl)}</span>
+        </div>
+        ${d.note ? `<div class="wp-day-pill-driver">${wpEsc(d.note)}</div>` : `<div class="wp-day-pill-driver">Niet rijden</div>`}
+      `;
+    } else {
+      const timeStr = `${wpMinToTimeInput(d.earliest_depart_min)} – ${wpMinToTimeInput(d.latest_return_min)}`;
+      const badgesHtml = (d.exception_badges || []).map(b => `<span class="wp-ex-badge">${wpEsc(b)}</span>`).join('');
+      bodyHtml = `
+        <div class="wp-day-pill-time">${wpEsc(timeStr)}</div>
+        <div class="wp-day-pill-driver">${wpEsc(d.driver_name || 'Chauffeur')}</div>
+        ${badgesHtml ? `<div class="wp-day-pill-badges">${badgesHtml}</div>` : ''}
+      `;
+    }
+
+    return `
+      <button type="button" class="${cls}" onclick="wpToggleDayEditor(${d.day})" title="Klik om uitzondering, verlof, feestdag of invaller voor ${wpEsc(d.day_name)} in te stellen">
+        <div class="wp-day-pill-top">
+          <span class="wp-day-pill-name">${wpEsc(d.day_short)} <span class="wp-day-pill-date">${wpEsc(d.date_short)}</span></span>
+          <span style="font-size:11px;color:var(--text-muted);">${isSel ? '✕' : '✎'}</span>
+        </div>
+        ${bodyHtml}
+      </button>
+    `;
+  }).join('');
+
+  let editorHtml = '';
+  if (WP_SELECTED_DAY_EDITOR != null) {
+    const dayObj = rw.days.find(x => x.day === WP_SELECTED_DAY_EDITOR);
+    if (dayObj) {
+      if (!WP_DAY_DRAFT || WP_DAY_DRAFT.day !== dayObj.day) {
+        WP_DAY_DRAFT = {
+          day: dayObj.day,
+          status: dayObj.status,
+          status_label: dayObj.status_label || '',
+          driver_id: dayObj.driver_id,
+          earliest_depart_min: dayObj.earliest_depart_min,
+          latest_return_min: dayObj.latest_return_min,
+          allow_reload: dayObj.allow_reload,
+          note: dayObj.note || '',
+        };
+      }
+      const dr = WP_DAY_DRAFT;
+      const isAct = dr.status === 'active';
+      const dayDriverOpts = drivers.map(dv =>
+        `<option value="${wpEsc(dv.id)}"${dv.id === dr.driver_id ? ' selected' : ''}>${wpEsc(dv.name)}${dv.id === rw.default_driver_id ? ' (weekstandaard)' : ''}</option>`
+      ).join('');
+      const autoHint = dayObj.auto_closure_label
+        ? `<span class="wp-ex-badge holiday" style="margin-left:6px;">Automatisch: ${wpEsc(dayObj.auto_closure_label)}</span>`
+        : '';
+
+      editorHtml = `
+        <div class="wp-day-editor">
+          <div class="wp-day-editor-head">
+            <div>
+              <strong>${wpEsc(dayObj.day_name)} ${wpEsc(dayObj.date_nl)}</strong>${autoHint}
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              ${dayObj.is_overridden ? `<button type="button" class="btn-secondary btn-sm" onclick="wpResetDayEditor(${dayObj.day})">Herstel standaard</button>` : ''}
+              <button type="button" class="btn-secondary btn-sm" onclick="wpToggleDayEditor(${dayObj.day})">Sluiten</button>
+            </div>
+          </div>
+
+          <div class="wp-status-seg">
+            <button type="button" class="wp-status-btn${dr.status === 'active' ? ' active-active' : ''}" onclick="wpDayDraftSetStatus('active')">Rijden</button>
+            <button type="button" class="wp-status-btn${dr.status === 'vacation' ? ' active-vacation' : ''}" onclick="wpDayDraftSetStatus('vacation')">Verlof</button>
+            <button type="button" class="wp-status-btn${dr.status === 'holiday' ? ' active-holiday' : ''}" onclick="wpDayDraftSetStatus('holiday')">Feestdag</button>
+            <button type="button" class="wp-status-btn${dr.status === 'off' ? ' active-off' : ''}" onclick="wpDayDraftSetStatus('off')">Geen rit</button>
+          </div>
+
+          <div class="wp-day-editor-grid">
+            ${isAct ? `
+              <div class="form-group" style="margin:0;">
+                <label>Vertrek vanaf (bv. 09:00)</label>
+                <input type="time" id="wp-de-earliest" value="${wpMinToTimeInput(dr.earliest_depart_min)}" onchange="WP_DAY_DRAFT.earliest_depart_min = wpTimeInputToMin(this.value, WP_DAY_DRAFT.earliest_depart_min)">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label>Uiterlijk terug</label>
+                <input type="time" id="wp-de-latest-ret" value="${wpMinToTimeInput(dr.latest_return_min)}" onchange="WP_DAY_DRAFT.latest_return_min = wpTimeInputToMin(this.value, WP_DAY_DRAFT.latest_return_min)">
+              </div>
+              <div class="form-group" style="margin:0;">
+                <label>Chauffeur deze dag</label>
+                <select id="wp-de-driver" onchange="WP_DAY_DRAFT.driver_id = this.value">${dayDriverOpts}</select>
+              </div>
+              <div class="form-group" style="margin:0;display:flex;align-items:center;height:36px;">
+                <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:600;margin:0;">
+                  <input type="checkbox" id="wp-de-reload"${dr.allow_reload ? ' checked' : ''} onchange="WP_DAY_DRAFT.allow_reload = this.checked"> Herladen (Rit 2)
+                </label>
+              </div>
+            ` : `
+              <div class="form-group" style="margin:0;grid-column:span 2;">
+                <label>Reden / Label (op weekbord &amp; PDF)</label>
+                <input type="text" id="wp-de-status-lbl" value="${wpEsc(dr.status_label)}" placeholder="${dr.status === 'vacation' ? 'bv. Verlof chauffeur' : (dr.status === 'holiday' ? 'bv. Brugdag / Feestdag' : 'bv. Onderhoud vrachtwagen')}" oninput="WP_DAY_DRAFT.status_label = this.value">
+              </div>
+            `}
+            <div class="form-group" style="margin:0;grid-column:span ${isAct ? 3 : 2};">
+              <label>Dagnotitie (optioneel, zichtbaar op ritblad)</label>
+              <input type="text" id="wp-de-note" value="${wpEsc(dr.note)}" placeholder="bv. Tandarts tot 08:30, enkel korte rit" oninput="WP_DAY_DRAFT.note = this.value">
+            </div>
+            <div style="display:flex;justify-content:flex-end;">
+              <button type="button" class="btn-primary btn-sm" style="height:36px;" onclick="wpSaveDayEditor()">Opslaan (${wpEsc(dayObj.day_short)} ${wpEsc(dayObj.date_short)})</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+  }
+
+  wrap.innerHTML = `
+    <div class="wp-weekbar">
+      <div class="wp-weekbar-head">
+        <div class="wp-week-nav">
+          <button type="button" class="wp-week-nav-btn" onclick="wpSetWeekMonday('${wpEsc(rw.prev_monday)}')" title="Vorige week">◀</button>
+          <span class="wp-week-label-pill">${wpIco('calendar')} ${wpEsc(rw.week_label)}</span>
+          <button type="button" class="wp-week-nav-btn" onclick="wpSetWeekMonday('${wpEsc(rw.next_monday)}')" title="Volgende week">▶</button>
+          <input type="date" class="wp-week-date-picker" value="${wpEsc(rw.week_monday)}" onchange="if(this.value) wpSetWeekMonday(this.value)" title="Spring naar specifieke week">
+          <button type="button" class="wp-week-nav-btn" onclick="wpSetWeekToday()" title="Spring naar huidige/komende werkweek">Huidige week</button>
+        </div>
+        <div class="wp-driver-bar">
+          <span><strong>Chauffeur:</strong></span>
+          <select class="wp-driver-select" onchange="wpSetWeekDriver(this.value)" title="Standaard chauffeur voor deze week">
+            ${driverOpts}
+          </select>
+          <button type="button" class="btn-secondary btn-sm" onclick="wpOpenSettingsModal('drivers')">Beheer chauffeurs &amp; sluitingsdagen</button>
+        </div>
+      </div>
+      <div class="wp-weekbar-days">${dayCardsHtml}</div>
+      ${editorHtml}
+    </div>
+  `;
+}
+
+async function wpPostWeekSchedule(payload, toastMsg) {
+  try {
+    const res = await fetch('/api/weekplan/week_schedule', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || 'Weekschema opslaan mislukt');
+    WP_STATE = data.state;
+    WP_DAY_DRAFT = null;
+    renderWeekplanView();
+    if (toastMsg && typeof showToast === 'function') showToast(toastMsg);
+  } catch (err) {
+    if (typeof showToast === 'function') showToast('Fout: ' + err.message, true);
+  }
+}
+
+function wpSetWeekMonday(isoDate) {
+  WP_SELECTED_DAY_EDITOR = null;
+  WP_DAY_DRAFT = null;
+  wpPostWeekSchedule({ week_monday: isoDate });
+}
+
+function wpSetWeekToday() {
+  wpSetWeekMonday('default');
+}
+
+function wpSetWeekDriver(driverId) {
+  WP_DAY_DRAFT = null;
+  wpPostWeekSchedule({ default_driver_id: driverId }, 'Weekchauffeur bijgewerkt.');
+}
+
+function wpToggleDayEditor(dayNum) {
+  if (WP_SELECTED_DAY_EDITOR === dayNum) {
+    WP_SELECTED_DAY_EDITOR = null;
+    WP_DAY_DRAFT = null;
+  } else {
+    WP_SELECTED_DAY_EDITOR = dayNum;
+    WP_DAY_DRAFT = null;
+  }
+  renderWpWeekBar();
+}
+
+function wpDayDraftSetStatus(st) {
+  if (!WP_DAY_DRAFT) return;
+  WP_DAY_DRAFT.status = st;
+  if (st === 'vacation' && !WP_DAY_DRAFT.status_label) WP_DAY_DRAFT.status_label = 'Verlof';
+  else if (st === 'off' && !WP_DAY_DRAFT.status_label) WP_DAY_DRAFT.status_label = 'Geen rit';
+  else if (st === 'active') WP_DAY_DRAFT.status_label = '';
+  renderWpWeekBar();
+}
+
+function wpSaveDayEditor() {
+  if (!WP_DAY_DRAFT) return;
+  const dr = WP_DAY_DRAFT;
+  const dayNum = dr.day;
+  const ov = {
+    status: dr.status,
+    status_label: dr.status_label || '',
+    note: dr.note || '',
+  };
+  if (dr.status === 'active') {
+    ov.driver_id = dr.driver_id;
+    ov.earliest_depart_min = dr.earliest_depart_min;
+    ov.latest_return_min = dr.latest_return_min;
+    ov.allow_reload = !!dr.allow_reload;
+  }
+  WP_SELECTED_DAY_EDITOR = null;
+  wpPostWeekSchedule({ day: dayNum, override: ov }, `${WP_DAY_NAMES[dayNum]} bijgewerkt voor deze week.`);
+}
+
+function wpResetDayEditor(dayNum) {
+  WP_SELECTED_DAY_EDITOR = null;
+  wpPostWeekSchedule({ reset_day: dayNum }, `${WP_DAY_NAMES[dayNum]} hersteld naar standaard.`);
 }
 
 function renderWpCards() {
@@ -198,10 +469,23 @@ function renderWpCards() {
     if (sum.klaar_rows) chips.push(`<span class="wp-chip green">✓ ${sum.klaar_rows}/${sum.row_count} klaar-hint</span>`);
     if (sum.retour_count) chips.push(`<span class="wp-chip purple">${sum.retour_count} retour</span>`);
 
+    const pGlobal = (WP_STATE.settings && WP_STATE.settings.params) || {};
+    const defOpen = pGlobal.default_delivery_open_min != null ? Number(pGlobal.default_delivery_open_min) : null;
+    const defClose = pGlobal.default_delivery_close_min != null ? Number(pGlobal.default_delivery_close_min) : null;
+    const hasCustomTw = item.delivery_open_min != null || item.delivery_close_min != null;
+    const effOpen = item.delivery_open_min != null ? Number(item.delivery_open_min) : defOpen;
+    const effClose = item.delivery_close_min != null ? Number(item.delivery_close_min) : defClose;
+    const twTxt = wpFormatTwLabel(effOpen, effClose);
+    const isEarly = hasCustomTw && effOpen != null && defOpen != null && effOpen < defOpen;
+    const twBadge = twTxt
+      ? `<button type="button" class="wp-tw-badge${isEarly ? ' early' : (hasCustomTw ? ' custom' : '')}" onclick="wpOpenAddressEditForItem('${wpEsc(item.id)}')" title="Centrale leveringsuren uit het VDM Adresboek — klik om aan te passen">${isEarly ? '⚡ ' : ''}${wpEsc(twTxt)}${isEarly ? ' (vroeg)' : (hasCustomTw ? '' : ' (std)')}</button>`
+      : '';
+
     const addrBlock = item.has_address
       ? `<span style="display:inline-flex;align-items:center;gap:5px;">${wpIco('map')} ${wpEsc(item.full_address)}</span>
+         ${twBadge}
          <button type="button" class="wp-addr-edit-link" onclick="wpOpenAddressEditForItem('${wpEsc(item.id)}')">${wpIco('edit')} Wijzig</button>`
-      : `<button type="button" class="wp-addr-missing-btn" onclick="wpOpenAddressEditForItem('${wpEsc(item.id)}')">${wpIco('alert')} Leveradres aanvullen</button>`;
+      : `<button type="button" class="wp-addr-missing-btn" onclick="wpOpenAddressEditForItem('${wpEsc(item.id)}')">${wpIco('alert')} Leveradres aanvullen</button> ${twBadge}`;
 
     let drawerHtml = '';
     if (isExpanded) {
@@ -598,12 +882,24 @@ function renderWpResults() {
 
   // Render 5-day board
   const daysHtml = (plan.days || []).map(day => {
-    const dColor = day.color || WP_DAY_COLORS[day.day] || '#0053ff';
+    const dStatus = day.status || 'active';
+    const dColor = dStatus === 'holiday'
+      ? '#b91c1c'
+      : (dStatus === 'vacation' ? '#b45309' : (dStatus === 'off' ? '#475569' : (day.color || WP_DAY_COLORS[day.day] || '#0053ff')));
     const trips = day.trips || [];
+    const dayTitle = `${day.day_name}${day.date_short ? ' ' + day.date_short : ''}`;
 
     const headSub = day.is_empty
-      ? 'Geen ritten gepland'
+      ? (dStatus === 'holiday'
+          ? `🇧🇪 Feestdag: ${day.status_label || 'Niet rijden'}`
+          : (dStatus === 'vacation'
+              ? `Verlof${day.driver_name ? ' (' + day.driver_name + ')' : ''}`
+              : (dStatus === 'off' ? (day.status_label || 'Geen rit') : 'Geen ritten gepland')))
       : `${wpEsc(day.depart_hhmm)} → ${wpEsc(day.return_hhmm)} · ${day.total_km} km · ${wpFmtMin(day.total_drive_min)} rijden`;
+
+    const driverSub = day.driver_name && dStatus === 'active'
+      ? `<div style="font-size:11px;opacity:.92;margin-top:2px;font-weight:600;">👤 ${wpEsc(day.driver_name)}${day.note ? ' · ' + wpEsc(day.note) : ''}</div>`
+      : (day.note ? `<div style="font-size:10.5px;opacity:.88;margin-top:2px;">📝 ${wpEsc(day.note)}</div>` : '');
 
     const restSub = day.overnight_rest_after_label
       ? `<div style="font-size:10.5px;opacity:.88;margin-top:2px;">Nachtrust hierna: ${wpEsc(day.overnight_rest_after_label)}</div>`
@@ -611,9 +907,12 @@ function renderWpResults() {
 
     let tripsHtml = '';
     if (!trips.length) {
+      const emptyTxt = dStatus !== 'active'
+        ? `<strong>${wpEsc(day.status_label || (dStatus === 'holiday' ? 'Feestdag' : (dStatus === 'vacation' ? 'Verlof' : 'Geen rit')))}</strong><br><span style="font-size:11px;">Niet rijden (sleep enkel indien uitzondering)</span>`
+        : `Sleep een klant hierheen voor ${wpEsc(day.day_name)} Rit 1`;
       tripsHtml = `
         <div class="wp-trip-box" ondragover="wpOnDragOver(event)" ondragleave="wpOnDragLeave(event)" ondrop="wpOnDrop(event, '${day.day}:1')" style="text-align:center;color:var(--text-muted);padding:24px 10px;border-style:dashed;font-size:12px;">
-          Sleep een klant hierheen voor ${wpEsc(day.day_name)} Rit 1
+          ${emptyTxt}
         </div>
       `;
     } else {
@@ -636,10 +935,17 @@ function renderWpResults() {
           const brkHtml = brkBefore
             ? `<div class="wp-break-pill">${wpIco('clock')} ${wpEsc(brkBefore.start_hhmm)}–${wpEsc(brkBefore.end_hhmm)} (${brkBefore.duration_min}m EU-pauze)</div>`
             : '';
+          const waitHtml = Number(st.wait_min || 0) >= 1
+            ? `<div class="wp-wait-pill">⏳ ${wpFmtMin(st.wait_min)} wachten (${wpEsc(st.raw_arrival_hhmm)} → open ${wpEsc(st.arrival_hhmm)})</div>`
+            : '';
+          const twSub = st.delivery_window_label
+            ? `<div style="font-size:10.5px;color:${st.time_window_violation ? 'var(--status-danger)' : 'var(--text-muted)'};font-weight:${st.time_window_violation ? '700' : '500'};">🕒 Open ${wpEsc(st.delivery_window_label)}${st.time_window_violation ? ' · Buiten leveringsuren!' : ''}</div>`
+            : '';
 
           return `
             ${brkHtml}
-            <div class="wp-stop-card${st.blocked_violation ? ' has-error' : ''}" draggable="true" ondragstart="wpOnDragStart(event, '${wpEsc(st.id)}')">
+            ${waitHtml}
+            <div class="wp-stop-card${(st.blocked_violation || st.time_window_violation) ? ' has-error' : ''}" draggable="true" ondragstart="wpOnDragStart(event, '${wpEsc(st.id)}')">
               <div class="wp-stop-top">
                 <span class="wp-stop-seq" style="background:${dColor};">${st.seq}</span>
                 <div class="wp-stop-title">${wpEsc(st.name)}</div>
@@ -648,6 +954,7 @@ function renderWpResults() {
               <div class="wp-stop-meta">
                 <div><strong>${wpEsc(st.arrival_hhmm)}–${wpEsc(st.departure_hhmm)}</strong> (+${st.leg_km} km · ${st.unload_min}m los)</div>
                 <div style="color:var(--text-muted);">${wpEsc(st.address || '-')}</div>
+                ${twSub}
                 ${st.blocked_violation ? `<div style="color:var(--status-danger);font-weight:700;margin-top:2px;">Verboden leverdag</div>` : ''}
               </div>
               <div class="wp-stop-controls">
@@ -706,10 +1013,11 @@ function renderWpResults() {
       <div class="wp-day-col">
         <div class="wp-day-head" style="background:${dColor};">
           <div class="wp-day-head-top">
-            <h4>${wpEsc(day.day_name)}</h4>
+            <h4>${wpEsc(dayTitle)}</h4>
             <span style="font-size:11.5px;font-weight:700;font-variant-numeric:tabular-nums;background:rgba(255,255,255,0.2);padding:2px 8px;border-radius:999px;">${day.total_load_units}/${cap * Math.max(1, trips.length)}</span>
           </div>
           <div class="wp-day-head-sub">${headSub}</div>
+          ${driverSub}
           ${restSub}
         </div>
         <div class="wp-day-body">
@@ -744,11 +1052,12 @@ function renderWpResults() {
     `;
   }
 
+  const bannerWeekLbl = plan.week_label || (plan.params && plan.params.week_label) || 'Ma–Vr';
   wrap.innerHTML = `
     <div class="wp-result-banner">
       <div class="wp-result-banner-top">
         <div>
-          <h3 style="margin:0;font-size:16.5px;">${wpIco('calendar', 'ico-lg')} Optimale Weekplanning (Ma–Vr)</h3>
+          <h3 style="margin:0;font-size:16.5px;">${wpIco('calendar', 'ico-lg')} Optimale Weekplanning (${wpEsc(bannerWeekLbl)})</h3>
           <div style="font-size:12px;color:#9aa3b2;margin-top:3px;">Berekend via Google OR-Tools CVRPTW · ${wpEsc(plan.generated_at || '')} · Matrix: ${wpEsc(plan.matrix_source || 'OSRM')}</div>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -942,6 +1251,8 @@ function wpOpenAddressBookModal(prefillItem) {
     document.getElementById('wp-ab-zip').value = prefillItem.zipcode || '';
     document.getElementById('wp-ab-city').value = prefillItem.city || '';
     document.getElementById('wp-ab-country').value = prefillItem.country || 'BE';
+    document.getElementById('wp-ab-open').value = wpOptMinToTimeInput(prefillItem.delivery_open_min);
+    document.getElementById('wp-ab-close').value = wpOptMinToTimeInput(prefillItem.delivery_close_min);
     document.getElementById('wp-ab-note').value = prefillItem.note || '';
     wpSetAbBlockedChecks(prefillItem.fixed_blocked_days || []);
     document.getElementById('wp-ab-street').focus();
@@ -960,7 +1271,7 @@ function wpCloseAddressBookModal() {
 }
 
 function wpResetAddressForm() {
-  ['wp-ab-id', 'wp-ab-klantnr', 'wp-ab-klantnaam', 'wp-ab-lev', 'wp-ab-street', 'wp-ab-zip', 'wp-ab-city', 'wp-ab-note'].forEach(id => {
+  ['wp-ab-id', 'wp-ab-klantnr', 'wp-ab-klantnaam', 'wp-ab-lev', 'wp-ab-street', 'wp-ab-zip', 'wp-ab-city', 'wp-ab-open', 'wp-ab-close', 'wp-ab-note'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
@@ -988,6 +1299,8 @@ function wpEditAddressBookEntry(entryId) {
   document.getElementById('wp-ab-zip').value = entry.zipcode || '';
   document.getElementById('wp-ab-city').value = entry.city || '';
   document.getElementById('wp-ab-country').value = entry.country || 'BE';
+  document.getElementById('wp-ab-open').value = wpOptMinToTimeInput(entry.delivery_open_min);
+  document.getElementById('wp-ab-close').value = wpOptMinToTimeInput(entry.delivery_close_min);
   document.getElementById('wp-ab-note').value = entry.note || '';
   wpSetAbBlockedChecks(entry.fixed_blocked_days || []);
 }
@@ -1007,6 +1320,8 @@ async function wpSaveAddressEntry() {
     zipcode: document.getElementById('wp-ab-zip').value.trim(),
     city: document.getElementById('wp-ab-city').value.trim(),
     country: document.getElementById('wp-ab-country').value.trim() || 'BE',
+    delivery_open_min: wpOptTimeInputToMin(document.getElementById('wp-ab-open').value),
+    delivery_close_min: wpOptTimeInputToMin(document.getElementById('wp-ab-close').value),
     note: document.getElementById('wp-ab-note').value.trim(),
     fixed_blocked_days,
   };
@@ -1092,15 +1407,29 @@ function renderWpAddressBookTable() {
     return hay.includes(q);
   });
   if (!rows.length) {
-    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:18px;">Nog geen leveringsadressen. Importeer een Dynamics-export (.xlsx/.csv) of voeg er hierboven één toe.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:18px;">Nog geen leveringsadressen. Importeer een Dynamics-export (.xlsx/.csv) of voeg er hierboven één toe.</td></tr>`;
     return;
   }
+  const pGlobal = (WP_STATE && WP_STATE.settings && WP_STATE.settings.params) || {};
+  const defO = pGlobal.default_delivery_open_min != null ? Number(pGlobal.default_delivery_open_min) : null;
+  const defC = pGlobal.default_delivery_close_min != null ? Number(pGlobal.default_delivery_close_min) : null;
+  const defLbl = wpFormatTwLabel(defO, defC) || '-';
+
   tbody.innerHTML = rows.map(e => {
     const blk = (e.fixed_blocked_days || []).map(d => WP_DAY_SHORT[d]).join(', ') || '-';
+    const hasCustom = e.delivery_open_min != null || e.delivery_close_min != null;
+    const effO = e.delivery_open_min != null ? Number(e.delivery_open_min) : defO;
+    const effC = e.delivery_close_min != null ? Number(e.delivery_close_min) : defC;
+    const isEarly = hasCustom && effO != null && defO != null && effO < defO;
+    const twCell = hasCustom
+      ? `<span class="wp-tw-badge${isEarly ? ' early' : ' custom'}" style="cursor:default;">${isEarly ? '⚡ ' : ''}${wpEsc(wpFormatTwLabel(effO, effC))}</span>`
+      : `<span style="font-size:11.5px;color:var(--text-muted);">Std (${wpEsc(defLbl)})</span>`;
+
     return `
       <tr>
         <td><strong>${wpEsc(e.klantnaam || '')}</strong><br><span style="font-size:11px;color:var(--text-muted);">${wpEsc(e.leveringsnaam || '')}${e.klantnr ? ' · ' + wpEsc(e.klantnr) : ''}</span></td>
         <td>${wpEsc([e.street, `${e.zipcode || ''} ${e.city || ''}`.trim()].filter(Boolean).join(', '))}</td>
+        <td style="white-space:nowrap;">${twCell}</td>
         <td>${wpEsc(blk)}</td>
         <td style="font-size:11.5px;color:var(--text-secondary);">${wpEsc(e.note || '')}</td>
         <td style="white-space:nowrap;text-align:right;">
@@ -1113,10 +1442,10 @@ function renderWpAddressBookTable() {
 }
 
 // =========================================================================
-// INSTELLINGEN MODAL (DEPOT, EU 561/2006, HERLADEN & API-URL)
+// INSTELLINGEN MODAL (DEPOT, CHAUFFEURS, SLUITINGSDAGEN, EU 561/2006 & API)
 // =========================================================================
 
-function wpOpenSettingsModal() {
+function wpOpenSettingsModal(focusSection) {
   const modal = document.getElementById('wp-settings-modal');
   if (!modal || !WP_STATE) return;
   const st = WP_STATE.settings;
@@ -1135,6 +1464,8 @@ function wpOpenSettingsModal() {
   document.getElementById('wp-set-preferred').value = wpMinToTimeInput(p.preferred_depart_min);
   document.getElementById('wp-set-latest-dep').value = wpMinToTimeInput(p.latest_depart_min);
   document.getElementById('wp-set-latest-ret').value = wpMinToTimeInput(p.latest_return_min);
+  document.getElementById('wp-set-def-open').value = wpOptMinToTimeInput(p.default_delivery_open_min);
+  document.getElementById('wp-set-def-close').value = wpOptMinToTimeInput(p.default_delivery_close_min);
 
   document.getElementById('wp-set-allow-reload').checked = !!p.allow_reload;
   document.getElementById('wp-set-reload-min').value = p.reload_minutes != null ? p.reload_minutes : 45;
@@ -1145,7 +1476,19 @@ function wpOpenSettingsModal() {
   document.getElementById('wp-set-red-9h').checked = !!p.allow_reduced_rest_9h;
   document.getElementById('wp-set-break-dur').value = p.break_duration_min != null ? p.break_duration_min : 45;
 
+  WP_EDIT_DRIVERS = JSON.parse(JSON.stringify(st.drivers || []));
+  WP_EDIT_CLOSURES = JSON.parse(JSON.stringify(st.company_closures || []));
+  WP_EXPANDED_DRIVER_RULES = new Set();
+  renderWpSettingsDrivers();
+  renderWpSettingsClosures();
+
   modal.style.display = 'flex';
+  if (focusSection === 'drivers') {
+    setTimeout(() => {
+      const el = document.getElementById('wp-set-drivers-list');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 60);
+  }
 }
 
 function wpCloseSettingsModal() {
@@ -1153,7 +1496,187 @@ function wpCloseSettingsModal() {
   if (modal) modal.style.display = 'none';
 }
 
+function renderWpSettingsDrivers() {
+  const container = document.getElementById('wp-set-drivers-list');
+  if (!container) return;
+  if (!WP_EDIT_DRIVERS.length) {
+    WP_EDIT_DRIVERS = [{ id: 'DRV_STANDAARD', name: 'Vaste chauffeur', phone: '', is_default: true, earliest_depart_min: null, preferred_depart_min: null, latest_return_min: null, weekly_rules: {} }];
+  }
+  container.innerHTML = WP_EDIT_DRIVERS.map((drv, idx) => {
+    const isExp = WP_EXPANDED_DRIVER_RULES.has(idx);
+    const rules = drv.weekly_rules || {};
+    const ruleCount = Object.keys(rules).length;
+
+    let rulesHtml = '';
+    if (isExp) {
+      let rows = '';
+      for (let d = 1; d <= 5; d++) {
+        const r = rules[String(d)] || {};
+        const st = r.status || 'active';
+        rows += `
+          <div class="wp-drv-rule-row">
+            <strong>${WP_DAY_SHORT[d]}</strong>
+            <select onchange="wpDrvRuleChange(${idx}, ${d}, 'status', this.value)">
+              <option value="active"${st === 'active' ? ' selected' : ''}>Rijden</option>
+              <option value="off"${st === 'off' ? ' selected' : ''}>Vrij (niet rijden)</option>
+            </select>
+            <input type="time" value="${wpOptMinToTimeInput(r.earliest_depart_min)}" title="Afwijkend vroegst vertrek op ${WP_DAY_NAMES[d]}" onchange="wpDrvRuleChange(${idx}, ${d}, 'earliest_depart_min', wpOptTimeInputToMin(this.value))"${st !== 'active' ? ' disabled' : ''}>
+            <input type="time" value="${wpOptMinToTimeInput(r.latest_return_min)}" title="Afwijkend uiterlijk terug op ${WP_DAY_NAMES[d]}" onchange="wpDrvRuleChange(${idx}, ${d}, 'latest_return_min', wpOptTimeInputToMin(this.value))"${st !== 'active' ? ' disabled' : ''}>
+            <input type="text" value="${wpEsc(r.note || '')}" placeholder="Vaste notitie (optioneel)" oninput="wpDrvRuleChange(${idx}, ${d}, 'note', this.value)">
+          </div>
+        `;
+      }
+      rulesHtml = `
+        <div class="wp-drv-rules">
+          <div class="wp-drv-rule-row" style="font-size:11px;color:var(--text-muted);font-weight:600;">
+            <span>Dag</span><span>Status</span><span>Vertrek vanaf</span><span>Uiterlijk terug</span><span>Notitie</span>
+          </div>
+          ${rows}
+        </div>
+      `;
+    }
+
+    return `
+      <div class="wp-drv-card">
+        <div class="wp-drv-top">
+          <div class="form-group" style="margin:0;">
+            <label>Naam chauffeur</label>
+            <input type="text" value="${wpEsc(drv.name || '')}" placeholder="bv. Jan Peeters" oninput="WP_EDIT_DRIVERS[${idx}].name = this.value">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>GSM / Tel (ritblad)</label>
+            <input type="text" value="${wpEsc(drv.phone || '')}" placeholder="optioneel" oninput="WP_EDIT_DRIVERS[${idx}].phone = this.value">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>Vroegst</label>
+            <input type="time" value="${wpOptMinToTimeInput(drv.earliest_depart_min)}" title="Eigen vroegste vertrektijd (leeg = globaal)" onchange="WP_EDIT_DRIVERS[${idx}].earliest_depart_min = wpOptTimeInputToMin(this.value)">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>Voorkeur</label>
+            <input type="time" value="${wpOptMinToTimeInput(drv.preferred_depart_min)}" title="Eigen voorkeurstart (leeg = globaal)" onchange="WP_EDIT_DRIVERS[${idx}].preferred_depart_min = wpOptTimeInputToMin(this.value)">
+          </div>
+          <div class="form-group" style="margin:0;">
+            <label>Terug max</label>
+            <input type="time" value="${wpOptMinToTimeInput(drv.latest_return_min)}" title="Eigen uiterlijke terugkomst (leeg = globaal)" onchange="WP_EDIT_DRIVERS[${idx}].latest_return_min = wpOptTimeInputToMin(this.value)">
+          </div>
+          <div style="display:flex;gap:5px;align-items:center;height:36px;">
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;cursor:pointer;white-space:nowrap;" title="Standaard chauffeur">
+              <input type="radio" name="wp-def-drv"${drv.is_default ? ' checked' : ''} onchange="wpSettingsSetDefaultDriver(${idx})"> Std
+            </label>
+            <button type="button" class="btn-secondary btn-sm" onclick="wpSettingsToggleDriverRules(${idx})" title="Vaste wekelijkse voorkeuren (Ma–Vr)">
+              ${isExp ? '▲' : '▼'} Regels${ruleCount ? ' (' + ruleCount + ')' : ''}
+            </button>
+            ${WP_EDIT_DRIVERS.length > 1 ? `<button type="button" class="btn-danger-soft btn-sm" onclick="wpSettingsRemoveDriver(${idx})" title="Verwijder chauffeur">${wpIco('trash')}</button>` : ''}
+          </div>
+        </div>
+        ${rulesHtml}
+      </div>
+    `;
+  }).join('');
+}
+
+function wpSettingsAddDriver() {
+  WP_EDIT_DRIVERS.push({
+    id: 'DRV_' + Date.now().toString(36).toUpperCase(),
+    name: '',
+    phone: '',
+    is_default: false,
+    earliest_depart_min: null,
+    preferred_depart_min: null,
+    latest_return_min: null,
+    weekly_rules: {},
+  });
+  renderWpSettingsDrivers();
+}
+
+function wpSettingsRemoveDriver(idx) {
+  if (WP_EDIT_DRIVERS.length <= 1) return;
+  WP_EDIT_DRIVERS.splice(idx, 1);
+  if (!WP_EDIT_DRIVERS.some(d => d.is_default)) WP_EDIT_DRIVERS[0].is_default = true;
+  WP_EXPANDED_DRIVER_RULES.clear();
+  renderWpSettingsDrivers();
+}
+
+function wpSettingsSetDefaultDriver(idx) {
+  WP_EDIT_DRIVERS.forEach((d, i) => { d.is_default = (i === idx); });
+}
+
+function wpSettingsToggleDriverRules(idx) {
+  if (WP_EXPANDED_DRIVER_RULES.has(idx)) WP_EXPANDED_DRIVER_RULES.delete(idx);
+  else WP_EXPANDED_DRIVER_RULES.add(idx);
+  renderWpSettingsDrivers();
+}
+
+function wpDrvRuleChange(drvIdx, dayNum, field, val) {
+  const drv = WP_EDIT_DRIVERS[drvIdx];
+  if (!drv) return;
+  if (!drv.weekly_rules) drv.weekly_rules = {};
+  const k = String(dayNum);
+  const cur = drv.weekly_rules[k] || { status: 'active' };
+  cur[field] = val;
+  if (
+    (cur.status || 'active') === 'active'
+    && cur.earliest_depart_min == null
+    && cur.latest_return_min == null
+    && !cur.note
+  ) {
+    delete drv.weekly_rules[k];
+  } else {
+    drv.weekly_rules[k] = cur;
+  }
+  if (field === 'status') renderWpSettingsDrivers();
+}
+
+function renderWpSettingsClosures() {
+  const el = document.getElementById('wp-set-closures-list');
+  if (!el) return;
+  if (!WP_EDIT_CLOSURES.length) {
+    el.innerHTML = `<div style="font-size:12px;color:var(--text-muted);">Nog geen extra brugdagen of bouwverlof ingesteld (Belgische wettelijke feestdagen worden al automatisch toegepast).</div>`;
+    return;
+  }
+  el.innerHTML = WP_EDIT_CLOSURES.map((cl, idx) => {
+    const span = cl.end_date && cl.end_date !== cl.start_date ? `${cl.start_date} t/m ${cl.end_date}` : cl.start_date;
+    return `
+      <div class="wp-closure-chip">
+        <span><strong>${wpEsc(span)}</strong> — ${wpEsc(cl.label || 'Sluitingsdag')}</span>
+        <button type="button" class="btn-danger-soft btn-sm" onclick="wpSettingsRemoveClosure(${idx})" title="Verwijder">${wpIco('trash')}</button>
+      </div>
+    `;
+  }).join('');
+}
+
+function wpSettingsAddClosure() {
+  const s = document.getElementById('wp-set-cl-start').value;
+  const e = document.getElementById('wp-set-cl-end').value || s;
+  const lbl = document.getElementById('wp-set-cl-label').value.trim() || 'Bedrijfssluiting';
+  if (!s) {
+    alert('Kies minstens een startdatum.');
+    return;
+  }
+  WP_EDIT_CLOSURES.push({
+    id: 'CL_' + Date.now().toString(36).toUpperCase(),
+    start_date: s,
+    end_date: e >= s ? e : s,
+    label: lbl,
+  });
+  WP_EDIT_CLOSURES.sort((a, b) => a.start_date.localeCompare(b.start_date));
+  document.getElementById('wp-set-cl-start').value = '';
+  document.getElementById('wp-set-cl-end').value = '';
+  document.getElementById('wp-set-cl-label').value = '';
+  renderWpSettingsClosures();
+}
+
+function wpSettingsRemoveClosure(idx) {
+  WP_EDIT_CLOSURES.splice(idx, 1);
+  renderWpSettingsClosures();
+}
+
 async function wpSaveSettings() {
+  const validDrivers = WP_EDIT_DRIVERS.filter(d => String(d.name || '').trim().length > 0);
+  if (!validDrivers.length) {
+    alert('Vul minstens één chauffeursnaam in.');
+    return;
+  }
   const payload = {
     api_url: document.getElementById('wp-set-api-url').value.trim(),
     api_key: document.getElementById('wp-set-api-key').value.trim(),
@@ -1164,11 +1687,15 @@ async function wpSaveSettings() {
       city: document.getElementById('wp-set-depot-city').value.trim(),
       country: 'BE',
     },
+    drivers: validDrivers,
+    company_closures: WP_EDIT_CLOSURES,
     params: {
       earliest_depart_min: wpTimeInputToMin(document.getElementById('wp-set-earliest').value, 240),
       preferred_depart_min: wpTimeInputToMin(document.getElementById('wp-set-preferred').value, 360),
       latest_depart_min: wpTimeInputToMin(document.getElementById('wp-set-latest-dep').value, 540),
       latest_return_min: wpTimeInputToMin(document.getElementById('wp-set-latest-ret').value, 1140),
+      default_delivery_open_min: wpOptTimeInputToMin(document.getElementById('wp-set-def-open').value),
+      default_delivery_close_min: wpOptTimeInputToMin(document.getElementById('wp-set-def-close').value),
       allow_reload: document.getElementById('wp-set-allow-reload').checked,
       reload_minutes: Number(document.getElementById('wp-set-reload-min').value || 45),
       base_unload_min: Number(document.getElementById('wp-set-base-unload').value || 30),
@@ -1190,7 +1717,7 @@ async function wpSaveSettings() {
     WP_HEALTH = data.health;
     wpCloseSettingsModal();
     renderWeekplanView();
-    if (typeof showToast === 'function') showToast('Rit- & EU-tachograafinstellingen opgeslagen!');
+    if (typeof showToast === 'function') showToast('Rit-, chauffeurs-, sluitings- & EU-instellingen opgeslagen!');
   } catch (err) {
     if (typeof showToast === 'function') showToast('Fout: ' + err.message, true);
   }

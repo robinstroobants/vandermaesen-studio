@@ -12,6 +12,9 @@ import json
 import time
 import socket
 import subprocess
+import threading
+import traceback
+import urllib.request
 import webbrowser
 from urllib.parse import parse_qs, urlparse
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -377,6 +380,11 @@ HTML_UI = r"""<!DOCTYPE html>
     padding: 1px 6px;
     border-radius: var(--radius-sm);
   }
+  .brand-ver.is-clickable { cursor: pointer; }
+  .brand-ver.is-clickable:hover {
+    color: var(--accent-primary);
+    background: var(--accent-primary-soft);
+  }
   .brand-sub {
     font-size: 11.5px;
     color: var(--text-muted);
@@ -511,6 +519,9 @@ HTML_UI = r"""<!DOCTYPE html>
     font-weight: 700;
   }
   .menu-item.active .ico { color: var(--accent-primary); }
+  .menu-item.is-danger { color: var(--status-danger); }
+  .menu-item.is-danger .ico { color: var(--status-danger); }
+  .menu-item.is-danger:hover { background: var(--status-danger-soft, rgba(220, 38, 38, 0.08)); }
   .menu-badge {
     margin-left: auto;
     min-width: 22px;
@@ -1455,7 +1466,13 @@ HTML_UI = r"""<!DOCTYPE html>
     font-size: 13px;
   }
 
-  /* Toast Notification */
+  /* Spin animation & Toast Notification */
+  @keyframes vdm-spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+  .ico-spin { animation: vdm-spin 0.85s linear infinite; }
+
   #toast {
     position: fixed;
     bottom: 24px;
@@ -1469,8 +1486,33 @@ HTML_UI = r"""<!DOCTYPE html>
     font-weight: 600;
     box-shadow: var(--elevation-3);
     display: none;
+    align-items: center;
+    gap: 12px;
     z-index: 200;
-    max-width: 480px;
+    max-width: 520px;
+  }
+  #toast.is-error {
+    background: var(--status-danger);
+    color: #fff;
+    border-color: rgba(255, 255, 255, 0.22);
+  }
+  #toast.is-success {
+    border-color: rgba(34, 197, 94, 0.45);
+  }
+  .toast-action-btn {
+    background: rgba(255, 255, 255, 0.16);
+    color: inherit;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .toast-action-btn:hover {
+    background: rgba(255, 255, 255, 0.26);
   }
 
   /* ==========================================================================
@@ -1729,7 +1771,7 @@ HTML_UI = r"""<!DOCTYPE html>
         <div class="brand-text">
           <div class="brand-title-row">
             <h1>VDM Studio</h1>
-            <span class="brand-ver">v__APP_VERSION__</span>
+            <span class="brand-ver is-clickable" onclick="event.preventDefault(); event.stopPropagation(); checkForUpdates();" title="Klik om direct op software-updates te controleren">v__APP_VERSION__</span>
           </div>
           <p class="brand-sub" id="header-sub">Bronfile laden...</p>
         </div>
@@ -1787,6 +1829,15 @@ HTML_UI = r"""<!DOCTYPE html>
         <button type="button" class="menu-item" onclick="closeTopMenu(); openWpSettingsFromAnywhere();">
           <svg class="ico"><use href="#ico-sliders"/></svg>
           <span>Rit- &amp; EU-Instellingen</span>
+        </button>
+        <div class="menu-divider"></div>
+        <button type="button" class="menu-item" id="btn-menu-update" onclick="closeTopMenu(); checkForUpdates();">
+          <svg class="ico"><use href="#ico-refresh"/></svg>
+          <span>Update controleren</span>
+        </button>
+        <button type="button" class="menu-item is-danger" id="btn-menu-shutdown" onclick="closeTopMenu(); shutdownStudio();">
+          <svg class="ico"><use href="#ico-x"/></svg>
+          <span>VDM Studio afsluiten</span>
         </button>
       </div>
     </div>
@@ -1870,7 +1921,7 @@ HTML_UI = r"""<!DOCTYPE html>
           <span class="fx-tile-cnt soft" id="hub-cnt-tpl">4</span>
         </button>
 
-        <button type="button" class="fx-tile" onclick="generateDynamicsFO()">
+        <button type="button" class="fx-tile" onclick="generateDynamicsFO(this)">
           <div class="fx-tile-ico"><svg class="ico ico-lg"><use href="#ico-table"/></svg></div>
           <div class="fx-tile-txt">
             <strong>Dynamics 365 F&amp;O Export</strong>
@@ -1925,7 +1976,7 @@ HTML_UI = r"""<!DOCTYPE html>
           <button type="button" class="btn-secondary btn-sm" onclick="openOutputFolder()">
             <svg class="ico"><use href="#ico-folder"/></svg> Output Map
           </button>
-          <button type="button" class="btn-secondary btn-sm" onclick="exportMasterExcel()">
+          <button type="button" class="btn-secondary btn-sm" onclick="exportMasterExcel(this)">
             <svg class="ico"><use href="#ico-download"/></svg> Master Excel
           </button>
         </div>
@@ -2059,7 +2110,7 @@ HTML_UI = r"""<!DOCTYPE html>
           <div class="tile-desc">Importlijst brutoprijzen, staffels &amp; klantkortingen</div>
         </div>
       </div>
-      <button class="btn-blue" onclick="generateDynamicsFO()">
+      <button class="btn-blue" onclick="generateDynamicsFO(this)">
         <svg class="ico"><use href="#ico-download"/></svg> F&amp;O Export
       </button>
     </div>
@@ -2072,7 +2123,7 @@ HTML_UI = r"""<!DOCTYPE html>
           <div class="tile-desc">Update <code>00_MASTER_KLANTENCONFIG.xlsx</code></div>
         </div>
       </div>
-      <button class="btn-secondary" onclick="exportMasterExcel()">
+      <button class="btn-secondary" onclick="exportMasterExcel(this)">
         <svg class="ico"><use href="#ico-download"/></svg> Exporteer
       </button>
     </div>
@@ -2279,6 +2330,9 @@ HTML_UI = r"""<!DOCTYPE html>
       <div class="wp-kpi-strip" id="wp-kpi-strip"></div>
     </div>
 
+    <!-- Week- & Chauffeursplanning (Ma–Vr · Feestdagen, Verlof & Uitzonderingen) -->
+    <div id="wp-weekbar-wrap"></div>
+
     <!-- Lege staat / Drag & Drop -->
     <div class="wp-empty-drop" id="wp-empty-drop">
       <div class="empty-icon-circle"><svg class="ico ico-xl"><use href="#ico-upload"/></svg></div>
@@ -2368,9 +2422,20 @@ HTML_UI = r"""<!DOCTYPE html>
           <input type="text" id="wp-ab-country" value="BE" placeholder="BE">
         </div>
         <div class="form-group">
+          <label>Leverbaar van <span style="font-weight:400;color:var(--text-muted);">(optioneel)</span></label>
+          <input type="time" id="wp-ab-open" title="Laat leeg voor globale standaard uit Instellingen (bv. 08:00)">
+        </div>
+        <div class="form-group">
+          <label>Leverbaar tot <span style="font-weight:400;color:var(--text-muted);">(optioneel)</span></label>
+          <input type="time" id="wp-ab-close" title="Laat leeg voor globale standaard uit Instellingen (bv. 16:30)">
+        </div>
+        <div class="form-group" style="grid-column:span 2;">
           <label>Losnotitie (voor chauffeur)</label>
           <input type="text" id="wp-ab-note" placeholder="bv. Achterpoort bellen, heftruck aanwezig">
         </div>
+      </div>
+      <div style="font-size:11.5px;color:var(--text-muted);margin-top:6px;">
+        💡 Laat <strong>Leverbaar van / tot</strong> leeg om de globale standaard uit Instellingen te gebruiken. Vul enkel afwijkingen in (bv. <strong>Raster: 06:00 – 16:00</strong>) — deze gelden altijd centraal voor deze klant.
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;flex-wrap:wrap;gap:10px;">
         <div style="display:flex;gap:12px;align-items:center;font-size:12.5px;color:var(--text-secondary);flex-wrap:wrap;">
@@ -2398,6 +2463,7 @@ HTML_UI = r"""<!DOCTYPE html>
           <tr>
             <th>Klant / Leveringsnaam</th>
             <th>Leveringsadres</th>
+            <th>Leveringsuren</th>
             <th>Vaste blokkades</th>
             <th>Notitie</th>
             <th style="text-align:right;">Actie</th>
@@ -2409,11 +2475,11 @@ HTML_UI = r"""<!DOCTYPE html>
   </div>
 </div>
 
-<!-- Modal 4: Rit-, Herlaad-, EU 561/2006 & API Instellingen -->
+<!-- Modal 4: Rit-, Herlaad-, Chauffeurs-, Feestdagen- & EU 561/2006 Instellingen -->
 <div class="modal-backdrop" id="wp-settings-modal" style="display:none;">
-  <div class="modal" style="max-width:760px;width:94%;">
+  <div class="modal" style="max-width:860px;width:95%;max-height:90vh;overflow-y:auto;">
     <div class="modal-head">
-      <h2><svg class="ico ico-lg"><use href="#ico-sliders"/></svg> Rit-, Herlaad- &amp; EU 561/2006 Instellingen</h2>
+      <h2><svg class="ico ico-lg"><use href="#ico-sliders"/></svg> Rit-, Chauffeurs-, Feestdagen- &amp; EU 561/2006 Instellingen</h2>
       <button type="button" class="btn-secondary btn-sm" onclick="wpCloseSettingsModal()"><svg class="ico"><use href="#ico-x"/></svg> Sluiten</button>
     </div>
 
@@ -2437,7 +2503,7 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
     </div>
 
-    <div class="modal-section-title"><svg class="ico"><use href="#ico-clock"/></svg> Werkvenster, Herladen &amp; Lostijd</div>
+    <div class="modal-section-title"><svg class="ico"><use href="#ico-clock"/></svg> Werkvenster, Standaard Klanturen, Herladen &amp; Lostijd</div>
     <div class="form-grid" style="grid-template-columns:repeat(4, 1fr);gap:10px;margin-bottom:14px;">
       <div class="form-group">
         <label>Vroegste vertrek</label>
@@ -2454,6 +2520,14 @@ HTML_UI = r"""<!DOCTYPE html>
       <div class="form-group">
         <label>Uiterlijk terug</label>
         <input type="time" id="wp-set-latest-ret">
+      </div>
+      <div class="form-group" style="grid-column:span 2;">
+        <label>Standaard klant open vanaf</label>
+        <input type="time" id="wp-set-def-open" title="Geldt voor klanten zonder eigen leveringsuren in het Adresboek">
+      </div>
+      <div class="form-group" style="grid-column:span 2;">
+        <label>Standaard klant open tot</label>
+        <input type="time" id="wp-set-def-close" title="Geldt voor klanten zonder eigen leveringsuren in het Adresboek">
       </div>
       <div class="form-group" style="grid-column:span 2;display:flex;align-items:center;padding-top:16px;">
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;color:var(--text-primary);">
@@ -2478,13 +2552,47 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
     </div>
 
+    <div class="modal-section-title" style="display:flex;justify-content:space-between;align-items:center;">
+      <span><svg class="ico"><use href="#ico-truck"/></svg> Chauffeurs &amp; Vaste Voorkeuren</span>
+      <button type="button" class="btn-secondary btn-sm" onclick="wpSettingsAddDriver()">+ Chauffeur toevoegen</button>
+    </div>
+    <p style="font-size:12px;color:var(--text-muted);margin:0 0 8px;">
+      Beheer hier de chauffeurs (1 vrachtwagen: kies weekchauffeur of invaller per dag). Eigen tijden en vaste weekdagregels worden automatisch vooringevuld en blijven per week overschrijfbaar.
+    </p>
+    <div id="wp-set-drivers-list" class="wp-set-sublist"></div>
+
+    <div class="modal-section-title" style="display:flex;justify-content:space-between;align-items:center;">
+      <span><svg class="ico"><use href="#ico-calendar"/></svg> Extra Sluitingsdagen (Brugdagen &amp; Bouwverlof)</span>
+    </div>
+    <p style="font-size:12px;color:var(--text-muted);margin:0 0 8px;">
+      Alle 10 wettelijke Belgische feestdagen (incl. Paasmaandag, Hemelvaart, Pinkstermaandag) worden <strong>automatisch</strong> herkend. Voeg hieronder eventuele extra brugdagen of bouwverlofperiodes toe.
+    </p>
+    <div class="modal-inset" style="margin-bottom:14px;">
+      <div style="display:grid;grid-template-columns:1fr 1fr 1.6fr auto;gap:8px;align-items:end;margin-bottom:10px;">
+        <div class="form-group" style="margin:0;">
+          <label>Van datum</label>
+          <input type="date" id="wp-set-cl-start">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label>Tot en met (optioneel)</label>
+          <input type="date" id="wp-set-cl-end">
+        </div>
+        <div class="form-group" style="margin:0;">
+          <label>Omschrijving</label>
+          <input type="text" id="wp-set-cl-label" placeholder="bv. Brugdag Hemelvaart of Bouwverlof">
+        </div>
+        <button type="button" class="btn-secondary btn-sm" style="height:36px;" onclick="wpSettingsAddClosure()">+ Toevoegen</button>
+      </div>
+      <div id="wp-set-closures-list"></div>
+    </div>
+
     <div class="modal-section-title"><svg class="ico"><use href="#ico-alert"/></svg> EU 561/2006 Tachograaf Uitzonderingen</div>
     <div class="modal-inset" style="display:flex;flex-direction:column;gap:8px;font-size:12.5px;">
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-        <input type="checkbox" id="wp-set-ext-10h"> <span><strong>Uitgebreide rijtijd 10u/dag toestaan</strong> (max 2× per week; standaard strikt 9u zuivere rijtijd)</span>
+        <input type="checkbox" id="wp-set-ext-10h"> <span><strong>Uitgebreide rijtijd 10u/dag toestaan</strong> (max 2× per week per chauffeur; standaard strikt 9u zuivere rijtijd)</span>
       </label>
       <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-        <input type="checkbox" id="wp-set-red-9h"> <span><strong>Verkorte nachtrust 9u / 15u diensttijd (04:00–19:00) toestaan</strong> (max 3× per week; standaard 11u rust / 13u dienst)</span>
+        <input type="checkbox" id="wp-set-red-9h"> <span><strong>Verkorte nachtrust 9u / 15u diensttijd (04:00–19:00) toestaan</strong> (max 3× per week per chauffeur; standaard 11u rust / 13u dienst)</span>
       </label>
     </div>
 
@@ -2748,17 +2856,24 @@ function renderFilesStatus() {
   const subTxt = FILES_STATUS.has_bron_nl ? `Bronfile: ${FILES_STATUS.bron_nl_name}` : 'Bronfile ontbreekt';
   document.getElementById('header-sub').textContent = subTxt;
 
+  const genAllBtn = document.getElementById('btn-gen-all');
   if (!FILES_STATUS.ready) {
     box.style.display = 'block';
     box.className = 'alert-panel is-error';
     titleEl.innerHTML = `${icoSvg('alert')} Actie vereist: Gevoelige Bronbestanden Ontbreken`;
     closeBtn.style.display = 'none';
-    document.getElementById('btn-gen-all').disabled = true;
+    if (genAllBtn) {
+      genAllBtn.disabled = false;
+      genAllBtn.title = 'Upload eerst de ontbrekende bronbestanden in confidential/';
+    }
   } else {
     box.className = 'alert-panel is-neutral';
     titleEl.innerHTML = `${icoSvg('folder')} Bronbestanden &amp; Master Klantenconfig Beheren / Vervangen`;
     closeBtn.style.display = 'inline-flex';
-    document.getElementById('btn-gen-all').disabled = false;
+    if (genAllBtn) {
+      genAllBtn.disabled = false;
+      genAllBtn.title = 'Genereer alle actieve prijslijsten & Outlook .eml mails';
+    }
   }
 }
 
@@ -2793,11 +2908,78 @@ function uploadSensitiveFile(inputEl, fileType) {
   reader.readAsDataURL(file);
 }
 
-function showToast(msg) {
+let _toastTimer = null;
+
+function showToast(msg, isError = false, opts = {}) {
   const t = document.getElementById('toast');
-  t.textContent = msg;
-  t.style.display = 'block';
-  setTimeout(() => { t.style.display = 'none'; }, 4200);
+  if (!t) return;
+  if (_toastTimer) {
+    clearTimeout(_toastTimer);
+    _toastTimer = null;
+  }
+  t.innerHTML = '';
+  t.classList.toggle('is-error', Boolean(isError));
+  t.classList.toggle('is-success', !isError && Boolean(opts && opts.success));
+
+  const span = document.createElement('span');
+  span.textContent = msg;
+  t.appendChild(span);
+
+  if (opts && opts.openFolder) {
+    const act = document.createElement('button');
+    act.type = 'button';
+    act.className = 'toast-action-btn';
+    act.textContent = 'Open map';
+    act.onclick = () => openOutputFolder();
+    t.appendChild(act);
+  }
+
+  t.style.display = 'flex';
+  if (!opts || !opts.persist) {
+    const duration = (opts && opts.duration) || (isError ? 8000 : ((opts && opts.openFolder) ? 7000 : 4500));
+    _toastTimer = setTimeout(() => {
+      t.style.display = 'none';
+      _toastTimer = null;
+    }, duration);
+  }
+}
+
+async function postJsonSafe(url, payload) {
+  let res;
+  const fetchOpts = { method: 'POST' };
+  if (payload !== undefined) {
+    fetchOpts.headers = { 'Content-Type': 'application/json' };
+    fetchOpts.body = JSON.stringify(payload);
+  }
+  try {
+    res = await fetch(url, fetchOpts);
+  } catch (e) {
+    throw new Error('Geen verbinding met de lokale VDM Studio-server. Controleer of het opstartvenster nog open staat.');
+  }
+  const text = await res.text();
+  let data = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch (e) { data = null; }
+  }
+  if (!res.ok || (data && data.ok === false)) {
+    throw new Error((data && data.error) || ('Serverfout (HTTP ' + res.status + ')'));
+  }
+  return data || {};
+}
+
+function ensureFilesReadyOrWarn() {
+  if (FILES_STATUS && FILES_STATUS.ready) return true;
+  if (typeof switchModule === 'function') switchModule('prijslijsten');
+  toggleFilesBox(true);
+  const box = document.getElementById('missing-files-box');
+  if (box) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+  const missing = [];
+  if (!FILES_STATUS || !FILES_STATUS.has_bron_nl) missing.push('NL Prijsberekening Bronfile');
+  if (!FILES_STATUS || !FILES_STATUS.has_master_config) missing.push('Master Klantenconfig');
+  const label = missing.length ? missing.join(' + ') : 'verplichte bronbestanden';
+  showToast(`❌ Kan niet genereren: ${label} ontbreekt in confidential/. Upload het bestand hierboven.`, true);
+  return false;
 }
 
 function populateCampaignControls() {
@@ -2912,7 +3094,7 @@ function renderTable() {
       <td class="tabular" style="white-space:nowrap;"><strong>${c.tabbladen.length}</strong> bladen</td>
       <td style="text-align:right;white-space:nowrap;">
         <button class="btn-secondary btn-sm" onclick="openEditModal('${c.id}')" title="Voorwaarden &amp; aanspreking bewerken">${icoSvg('sliders')} Bewerk</button>
-        <button class="btn-primary btn-sm" onclick="generateSingle('${c.id}')">${icoSvg('zap')} Genereer</button>
+        <button class="btn-primary btn-sm" onclick="generateSingle('${c.id}', this)">${icoSvg('zap')} Genereer</button>
       </td>
     </tr>`;
   }).join('');
@@ -2990,15 +3172,16 @@ async function saveCustomer() {
   c.pk_apart = c.tabbladen.includes('PK');
 
   closeModal();
-  const res = await fetch('/api/save_and_generate', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(c)
-  });
-  const out = await res.json();
   updateStats();
   renderTable();
-  showToast(`✅ Opgeslagen & gegenereerd: ${out.xlsx_file} + ${out.eml_file}`);
+  if (!ensureFilesReadyOrWarn()) return;
+  showToast('⏳ Opslaan & prijslijst genereren...', false, { persist: true });
+  try {
+    const out = await postJsonSafe('/api/save_and_generate', c);
+    showToast(`✅ Opgeslagen & gegenereerd: ${out.xlsx_file} + ${out.eml_file}`, false, { success: true, openFolder: true });
+  } catch (err) {
+    showToast('❌ Opslaan/genereren mislukt: ' + err.message, true);
+  }
 }
 
 /* Markdown Template Editor functies */
@@ -3171,41 +3354,155 @@ async function saveTemplateFromEditor() {
   showToast(`✅ Markdown template opgeslagen: ${payload.naam}`);
 }
 
-async function generateSingle(id) {
-  document.getElementById('status-text').textContent = 'Bezig met genereren...';
-  const res = await fetch(`/api/generate_single?id=${encodeURIComponent(id)}`, { method: 'POST' });
-  const out = await res.json();
-  document.getElementById('status-text').textContent = `Laatst gegenereerd: ${out.xlsx_file}`;
-  showToast(`✅ Gegenereerd: ${out.xlsx_file} + Outlook .eml (${out.elapsed_ms} ms)`);
+async function generateSingle(id, btnEl) {
+  if (!ensureFilesReadyOrWarn()) return;
+  const cust = CUSTOMERS.find(c => c.id === id);
+  const label = cust ? cust.klantnaam : 'klant';
+  const statusEl = document.getElementById('status-text');
+  const origHtml = btnEl ? btnEl.innerHTML : null;
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.innerHTML = `${icoSvg('refresh', 'ico-spin')} Bezig...`;
+  }
+  if (statusEl) statusEl.textContent = `Bezig met genereren voor ${label}...`;
+  showToast(`⏳ Bezig met genereren voor ${label}...`, false, { persist: true });
+
+  try {
+    const out = await postJsonSafe(`/api/generate_single?id=${encodeURIComponent(id)}`);
+    if (statusEl) statusEl.textContent = `Laatst gegenereerd: ${out.xlsx_file}`;
+    showToast(`✅ Gegenereerd: ${out.xlsx_file} + Outlook .eml (${out.elapsed_ms} ms)`, false, { success: true, openFolder: true });
+    if (btnEl && btnEl.isConnected) {
+      btnEl.innerHTML = `${icoSvg('check')} Klaar!`;
+      setTimeout(() => {
+        if (btnEl.isConnected) {
+          btnEl.disabled = false;
+          btnEl.innerHTML = origHtml;
+        }
+      }, 1800);
+    }
+  } catch (err) {
+    if (btnEl && btnEl.isConnected) {
+      btnEl.disabled = false;
+      btnEl.innerHTML = origHtml;
+    }
+    if (statusEl) statusEl.textContent = `Fout bij genereren: ${err.message}`;
+    showToast(`❌ ${err.message}`, true);
+  }
 }
 
 async function generateAllActive() {
+  if (!ensureFilesReadyOrWarn()) return;
   const btn = document.getElementById('btn-gen-all');
-  btn.disabled = true;
-  btn.innerHTML = `${icoSvg('refresh')} Bezig...`;
-  document.getElementById('status-text').textContent = 'Bulk-generatie gestart...';
-  const res = await fetch('/api/generate_all', { method: 'POST' });
-  const out = await res.json();
-  btn.disabled = false;
-  btn.innerHTML = `${icoSvg('zap')} Genereer`;
-  document.getElementById('status-text').textContent = `${out.count} prijslijsten + ${out.count} .eml mails klaar (${out.elapsed_sec}s)`;
-  showToast(`${out.count} prijslijsten + ${out.count} Outlook mails gegenereerd in ${out.elapsed_sec}s.`);
+  const statusEl = document.getElementById('status-text');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `${icoSvg('refresh', 'ico-spin')} Bezig...`;
+  }
+  if (statusEl) statusEl.textContent = 'Bulk-generatie gestart...';
+  showToast('⏳ Alle actieve prijslijsten & Outlook-mails genereren...', false, { persist: true });
+
+  try {
+    const out = await postJsonSafe('/api/generate_all');
+    if (statusEl) statusEl.textContent = `${out.count} prijslijsten + ${out.count} .eml mails klaar (${out.elapsed_sec}s)`;
+    showToast(`✅ ${out.count} prijslijsten + ${out.count} Outlook mails gegenereerd in ${out.elapsed_sec}s.`, false, { success: true, openFolder: true });
+  } catch (err) {
+    if (statusEl) statusEl.textContent = `Fout bij bulk-generatie: ${err.message}`;
+    showToast('❌ Genereren mislukt: ' + err.message, true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = `${icoSvg('zap')} Genereer`;
+    }
+  }
 }
 
-async function generateDynamicsFO() {
-  const res = await fetch('/api/generate_dynamics_fo', { method: 'POST' });
-  const out = await res.json();
-  showToast(`📊 Dynamics 365 F&O importbestand aangemaakt: ${out.file}`);
+async function generateDynamicsFO(btnEl) {
+  if (!ensureFilesReadyOrWarn()) return;
+  const isSimpleBtn = btnEl && !btnEl.classList.contains('fx-tile');
+  const origHtml = isSimpleBtn ? btnEl.innerHTML : null;
+  if (btnEl) btnEl.disabled = true;
+  if (isSimpleBtn) btnEl.innerHTML = `${icoSvg('refresh', 'ico-spin')} Bezig...`;
+  showToast('⏳ Dynamics 365 F&O export aanmaken...', false, { persist: true });
+
+  try {
+    const out = await postJsonSafe('/api/generate_dynamics_fo');
+    showToast(`📊 Dynamics 365 F&O importbestand aangemaakt: ${out.file}`, false, { success: true, openFolder: true });
+  } catch (err) {
+    showToast('❌ F&O export mislukt: ' + err.message, true);
+  } finally {
+    if (btnEl && btnEl.isConnected) {
+      btnEl.disabled = false;
+      if (isSimpleBtn) btnEl.innerHTML = origHtml;
+    }
+  }
 }
 
-async function exportMasterExcel() {
-  const res = await fetch('/api/export_master', { method: 'POST' });
-  const out = await res.json();
-  showToast(`📋 Master Config Excel bijgewerkt: ${out.file}`);
+async function exportMasterExcel(btnEl) {
+  const isSimpleBtn = btnEl && !btnEl.classList.contains('fx-tile');
+  const origHtml = isSimpleBtn ? btnEl.innerHTML : null;
+  if (btnEl) btnEl.disabled = true;
+  if (isSimpleBtn) btnEl.innerHTML = `${icoSvg('refresh', 'ico-spin')} Bezig...`;
+  showToast('⏳ Master Config Excel bijwerken...', false, { persist: true });
+
+  try {
+    const out = await postJsonSafe('/api/export_master');
+    showToast(`📋 Master Config Excel bijgewerkt: ${out.file}`, false, { success: true, openFolder: true });
+  } catch (err) {
+    showToast('❌ Master Excel export mislukt: ' + err.message, true);
+  } finally {
+    if (btnEl && btnEl.isConnected) {
+      btnEl.disabled = false;
+      if (isSimpleBtn) btnEl.innerHTML = origHtml;
+    }
+  }
 }
 
 async function openOutputFolder() {
   await fetch('/api/open_folder', { method: 'POST' });
+}
+
+async function checkForUpdates() {
+  showToast('⏳ Controleren op updates...', false, { persist: true });
+  try {
+    const out = await postJsonSafe('/api/check_updates');
+    if (out.restarting) {
+      showToast('⏳ Update geïnstalleerd — VDM Studio herstart automatisch...', false, { persist: true });
+      for (let i = 0; i < 35; i++) {
+        await new Promise(r => setTimeout(r, 400));
+        try {
+          const res = await fetch('/api/health', { cache: 'no-store' });
+          if (res.ok) {
+            const h = await res.json();
+            if (h && h.ok && h.pid !== out.old_pid) {
+              window.location.reload();
+              return;
+            }
+          }
+        } catch (e) {}
+      }
+      showToast('Update staat klaar — druk op F5 om te herladen.', false, { duration: 10000 });
+      return;
+    }
+    showToast('✅ ' + (out.message || 'Je werkt al met de nieuwste versie!'), false, { success: true });
+  } catch (err) {
+    showToast('❌ ' + err.message, true);
+  }
+}
+
+async function shutdownStudio() {
+  if (!confirm('VDM Studio afsluiten? Je kan dit tabblad daarna sluiten.')) return;
+  try {
+    await postJsonSafe('/api/shutdown');
+    document.body.innerHTML = `
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg-page);color:var(--text-primary);font-family:var(--font-sans);">
+        <div style="max-width:440px;width:100%;background:var(--bg-elevated);border:1px solid var(--border-subtle);border-radius:16px;padding:28px;text-align:center;box-shadow:var(--elevation-2);">
+          <div style="font-size:20px;font-weight:800;margin-bottom:8px;">VDM Studio is afgesloten</div>
+          <p style="font-size:14px;color:var(--text-secondary);margin:0;">De lokale server is netjes gestopt. Je kan dit browservenster nu sluiten.</p>
+        </div>
+      </div>`;
+  } catch (err) {
+    showToast('❌ Afsluiten mislukt: ' + err.message, true);
+  }
 }
 
 // =========================================================================
@@ -3319,7 +3616,7 @@ function onHubSearch(inp) {
         </div>
         <div style="display:flex;gap:6px;flex-shrink:0;">
           <button type="button" class="btn-secondary btn-sm" onclick="event.stopPropagation(); closeHubSearch(); openEditModal('${c.id}')">${icoSvg('sliders')} Bewerk</button>
-          <button type="button" class="btn-primary btn-sm" onclick="event.stopPropagation(); closeHubSearch(); generateSingle('${c.id}')">${icoSvg('zap')} Genereer</button>
+          <button type="button" class="btn-primary btn-sm" onclick="event.stopPropagation(); closeHubSearch(); generateSingle('${c.id}', this)">${icoSvg('zap')} Genereer</button>
         </div>
       </div>`;
     }).join('');
@@ -3776,6 +4073,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
 
 JUST_UPDATED_FILES = []
+PENDING_RESTART_ARGS = None
 
 
 class ReusableHTTPServer(HTTPServer):
@@ -3793,6 +4091,35 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _is_local_origin(self):
+        origin = self.headers.get("Origin", "")
+        return (
+            not origin
+            or origin.startswith("http://127.0.0.1")
+            or origin.startswith("http://localhost")
+        )
+
+    def _run_generation_action(self, fn):
+        """Voert een generatie-actie uit en zet fouten om in nette JSON-responses."""
+        try:
+            payload, status = fn()
+            self._send_json(payload, status)
+        except PermissionError as e:
+            fname = os.path.basename(getattr(e, "filename", "") or "")
+            detail = f" ({fname})" if fname else ""
+            self._send_json({
+                "ok": False,
+                "error": f"Bestand is nog geopend in Excel of vergrendeld{detail}. Sluit het bestand in Excel en probeer opnieuw.",
+            }, 409)
+        except FileNotFoundError as e:
+            self._send_json({
+                "ok": False,
+                "error": f"Bronbestand niet gevonden: {e}. Controleer de map confidential/.",
+            }, 400)
+        except Exception as e:
+            traceback.print_exc()
+            self._send_json({"ok": False, "error": f"Fout bij genereren: {e}"}, 500)
 
     def do_GET(self):
         global JUST_UPDATED_FILES
@@ -3826,6 +4153,12 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self.wfile.write(logo["bytes"])
             else:
                 self.send_error(404)
+        elif parsed.path == "/api/health":
+            self._send_json({
+                "ok": True,
+                "version": APP_VERSION,
+                "pid": os.getpid(),
+            })
         elif parsed.path == "/api/customers":
             customers = load_config_json()
             settings = load_campaign_settings()
@@ -3914,6 +4247,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 weekplan_engine.refresh_items_with_address_book(st)
             st_copy = json.loads(json.dumps(st))
             st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+            st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(st)
             health = weekplan_engine.check_optimizer_health(st.get("settings"))
             self._send_json({
                 "ok": True,
@@ -3946,6 +4280,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             self.send_error(404)
 
     def do_POST(self):
+        global PENDING_RESTART_ARGS
         parsed = urlparse(self.path)
         if parsed.path == "/api/save_settings":
             length = int(self.headers.get("Content-Length", "0"))
@@ -4085,69 +4420,105 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "Onbekend bestandstype"}, 400)
 
         elif parsed.path == "/api/generate_single":
-            qs = parse_qs(parsed.query)
-            cid = qs.get("id", [""])[0]
-            customers = load_config_json()
-            cust = next((c for c in customers if c["id"] == cid), None)
-            if not cust:
-                self._send_json({"error": "Klant niet gevonden"}, 404)
-                return
-            t0 = time.time()
-            settings = load_campaign_settings()
-            xlsx_path = generate_customer_workbook(cust, settings=settings)
-            eml_path = generate_customer_eml(cust, xlsx_path, settings=settings)
-            audit = audit_workbook_security(xlsx_path)
-            ms = int((time.time() - t0) * 1000)
-            self._send_json({
-                "xlsx_file": os.path.basename(xlsx_path),
-                "eml_file": os.path.basename(eml_path),
-                "audit": audit,
-                "elapsed_ms": ms,
-            })
+            def _action():
+                qs = parse_qs(parsed.query)
+                cid = qs.get("id", [""])[0]
+                customers = load_config_json()
+                cust = next((c for c in customers if c["id"] == cid), None)
+                if not cust:
+                    return {"ok": False, "error": "Klant niet gevonden"}, 404
+                t0 = time.time()
+                settings = load_campaign_settings()
+                xlsx_path = generate_customer_workbook(cust, settings=settings)
+                eml_path = generate_customer_eml(cust, xlsx_path, settings=settings)
+                audit = audit_workbook_security(xlsx_path)
+                ms = int((time.time() - t0) * 1000)
+                return {
+                    "ok": True,
+                    "xlsx_file": os.path.basename(xlsx_path),
+                    "eml_file": os.path.basename(eml_path),
+                    "audit": audit,
+                    "elapsed_ms": ms,
+                }, 200
+            self._run_generation_action(_action)
 
         elif parsed.path == "/api/save_and_generate":
-            length = int(self.headers.get("Content-Length", "0"))
-            updated = json.loads(self.rfile.read(length).decode("utf-8"))
-            customers = load_config_json()
-            for i, c in enumerate(customers):
-                if c["id"] == updated["id"]:
-                    customers[i] = updated
-                    break
-            save_config_json(customers)
-            generate_master_klantenconfig_excel(customers)
-            settings = load_campaign_settings()
-            xlsx_path = generate_customer_workbook(updated, settings=settings)
-            eml_path = generate_customer_eml(updated, xlsx_path, settings=settings)
-            self._send_json({
-                "xlsx_file": os.path.basename(xlsx_path),
-                "eml_file": os.path.basename(eml_path),
-            })
+            def _action():
+                length = int(self.headers.get("Content-Length", "0"))
+                updated = json.loads(self.rfile.read(length).decode("utf-8"))
+                customers = load_config_json()
+                for i, c in enumerate(customers):
+                    if c["id"] == updated["id"]:
+                        customers[i] = updated
+                        break
+                save_config_json(customers)
+                generate_master_klantenconfig_excel(customers)
+                settings = load_campaign_settings()
+                xlsx_path = generate_customer_workbook(updated, settings=settings)
+                eml_path = generate_customer_eml(updated, xlsx_path, settings=settings)
+                return {
+                    "ok": True,
+                    "xlsx_file": os.path.basename(xlsx_path),
+                    "eml_file": os.path.basename(eml_path),
+                }, 200
+            self._run_generation_action(_action)
 
         elif parsed.path == "/api/generate_all":
-            t0 = time.time()
-            settings = load_campaign_settings()
-            customers = [c for c in load_config_json() if c.get("actief")]
-            for cust in customers:
-                xlsx_path = generate_customer_workbook(cust, settings=settings)
-                generate_customer_eml(cust, xlsx_path, settings=settings)
-            generate_dynamics_fo_export(customers, settings=settings)
-            sec = round(time.time() - t0, 1)
-            self._send_json({"count": len(customers), "elapsed_sec": sec})
+            def _action():
+                t0 = time.time()
+                settings = load_campaign_settings()
+                customers = [c for c in load_config_json() if c.get("actief")]
+                if not customers:
+                    return {"ok": False, "error": "Geen actieve klanten gevonden in de klantenconfiguratie."}, 400
+                for cust in customers:
+                    xlsx_path = generate_customer_workbook(cust, settings=settings)
+                    generate_customer_eml(cust, xlsx_path, settings=settings)
+                generate_dynamics_fo_export(customers, settings=settings)
+                sec = round(time.time() - t0, 1)
+                return {"ok": True, "count": len(customers), "elapsed_sec": sec}, 200
+            self._run_generation_action(_action)
 
         elif parsed.path in ("/api/generate_dynamics_fo", "/api/generate_navision"):
-            settings = load_campaign_settings()
-            customers = [c for c in load_config_json() if c.get("actief")]
-            d365_path = generate_dynamics_fo_export(customers, settings=settings)
-            self._send_json({"file": os.path.basename(d365_path)})
+            def _action():
+                settings = load_campaign_settings()
+                customers = [c for c in load_config_json() if c.get("actief")]
+                d365_path = generate_dynamics_fo_export(customers, settings=settings)
+                return {"ok": True, "file": os.path.basename(d365_path)}, 200
+            self._run_generation_action(_action)
 
         elif parsed.path == "/api/export_master":
-            customers = load_config_json()
-            m_path = generate_master_klantenconfig_excel(customers)
-            self._send_json({"file": os.path.basename(m_path)})
+            def _action():
+                customers = load_config_json()
+                m_path = generate_master_klantenconfig_excel(customers)
+                return {"ok": True, "file": os.path.basename(m_path)}, 200
+            self._run_generation_action(_action)
 
         elif parsed.path == "/api/check_updates":
+            if not self._is_local_origin():
+                self._send_json({"ok": False, "error": "Alleen lokaal toegestaan"}, 403)
+                return
             res = check_and_apply_updates()
-            self._send_json(res)
+            if res.get("ok") and res.get("updated"):
+                PENDING_RESTART_ARGS = [
+                    f"--updated={','.join(res['updated'])}",
+                    "--no-browser",
+                ]
+                res["restarting"] = True
+                res["old_pid"] = os.getpid()
+                self._send_json(res)
+                self.wfile.flush()
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+            else:
+                self._send_json(res)
+
+        elif parsed.path == "/api/shutdown":
+            if not self._is_local_origin():
+                self._send_json({"ok": False, "error": "Alleen lokaal toegestaan"}, 403)
+                return
+            PENDING_RESTART_ARGS = None
+            self._send_json({"ok": True, "message": "VDM Studio is afgesloten."})
+            self.wfile.flush()
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
 
         elif parsed.path == "/api/open_folder":
             os.makedirs(OUT_DIR, exist_ok=True)
@@ -4280,6 +4651,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             st = weekplan_engine.scan_weekplan_folder()
             st_copy = json.loads(json.dumps(st))
             st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+            st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(st)
             health = weekplan_engine.check_optimizer_health(st.get("settings"))
             self._send_json({
                 "ok": True,
@@ -4301,6 +4673,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 res = weekplan_engine.save_uploaded_backorders(files_in)
                 st_copy = json.loads(json.dumps(res["state"]))
                 st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+                st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(res["state"])
                 res["state"] = st_copy
                 self._send_json(res)
             except Exception as e:
@@ -4310,6 +4683,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             res = weekplan_engine.clear_weekplan_drop_folder()
             st_copy = json.loads(json.dumps(res["state"]))
             st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+            st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(res["state"])
             res["state"] = st_copy
             self._send_json(res)
 
@@ -4330,7 +4704,21 @@ class StudioHandler(BaseHTTPRequestHandler):
             weekplan_engine.save_weekplan_state(st)
             st_copy = json.loads(json.dumps(st))
             st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+            st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(st)
             self._send_json({"ok": True, "state": st_copy})
+
+        elif parsed.path == "/api/weekplan/week_schedule":
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            st = weekplan_engine.load_weekplan_state()
+            try:
+                weekplan_engine.update_week_schedule(st, payload)
+                st_copy = json.loads(json.dumps(st))
+                st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+                st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(st)
+                self._send_json({"ok": True, "state": st_copy})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
 
         elif parsed.path == "/api/weekplan/settings":
             length = int(self.headers.get("Content-Length", "0"))
@@ -4351,9 +4739,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                 old_dep.update(new_dep)
             if isinstance(payload.get("params"), dict):
                 st["settings"]["params"].update(payload["params"])
+            if "drivers" in payload and isinstance(payload.get("drivers"), list):
+                st["settings"]["drivers"] = weekplan_engine._normalize_drivers(payload["drivers"])
+            if "company_closures" in payload and isinstance(payload.get("company_closures"), list):
+                st["settings"]["company_closures"] = weekplan_engine._normalize_closures(payload["company_closures"])
+            st["settings"] = weekplan_engine._deep_merge_settings(st["settings"])
+            st["week_schedule"] = weekplan_engine._normalize_week_schedule(st.get("week_schedule"), st["settings"]["drivers"])
             weekplan_engine.save_weekplan_state(st)
             st_copy = json.loads(json.dumps(st))
             st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+            st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(st)
             health = weekplan_engine.check_optimizer_health(st.get("settings"))
             self._send_json({"ok": True, "state": st_copy, "health": health})
 
@@ -4367,6 +4762,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 weekplan_engine.save_weekplan_state(st)
                 st_copy = json.loads(json.dumps(st))
                 st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+                st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(st)
                 self._send_json({"ok": True, "address_book": weekplan_engine.load_address_book(), "state": st_copy})
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 400)
@@ -4380,6 +4776,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             weekplan_engine.save_weekplan_state(st)
             st_copy = json.loads(json.dumps(st))
             st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+            st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(st)
             self._send_json({"ok": True, "address_book": weekplan_engine.load_address_book(), "state": st_copy})
 
         elif parsed.path == "/api/weekplan/addresses/import":
@@ -4393,6 +4790,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 weekplan_engine.save_weekplan_state(st)
                 st_copy = json.loads(json.dumps(st))
                 st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+                st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(st)
                 res["address_book"] = weekplan_engine.load_address_book()
                 res["state"] = st_copy
                 self._send_json(res)
@@ -4406,6 +4804,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 weekplan_engine.run_weekplan_optimize(st)
                 st_copy = json.loads(json.dumps(st))
                 st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+                st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(st)
                 self._send_json({"ok": True, "state": st_copy})
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 502)
@@ -4422,6 +4821,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 )
                 st_copy = json.loads(json.dumps(st))
                 st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+                st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(st)
                 self._send_json({"ok": True, "state": st_copy})
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 502)
@@ -4452,6 +4852,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 weekplan_engine.import_weekplan_result_json(st, raw_bytes)
                 st_copy = json.loads(json.dumps(st))
                 st_copy["settings"]["api_key_masked"] = weekplan_engine.mask_api_key(weekplan_engine.load_api_key())
+                st_copy["resolved_week"] = weekplan_engine.resolve_week_schedule(st)
                 self._send_json({"ok": True, "state": st_copy})
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 400)
@@ -4485,9 +4886,35 @@ def is_port_in_use(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def main():
-    global JUST_UPDATED_FILES
+def _restart_self(extra_args):
+    """Herstart VDM Studio in hetzelfde terminalvenster (ook op Windows)."""
+    cmd = [sys.executable, os.path.abspath(__file__), *extra_args]
+    if sys.platform.startswith("win"):
+        rc = subprocess.call(cmd)
+        sys.exit(rc)
+    os.execv(sys.executable, cmd)
 
+
+def _request_running_server_shutdown(port, timeout=3.0):
+    """Vraagt een draaiende lokale server netjes af te sluiten en wacht tot de poort vrij is."""
+    try:
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/shutdown", method="POST")
+        with urllib.request.urlopen(req, timeout=1.5):
+            pass
+    except Exception:
+        pass
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not is_port_in_use(port):
+            return True
+        time.sleep(0.1)
+    return not is_port_in_use(port)
+
+
+def main():
+    global JUST_UPDATED_FILES, PENDING_RESTART_ARGS
+
+    open_browser = "--no-browser" not in sys.argv[1:]
     # Als we herstart zijn na een silent update, lees welke bestanden geüpdatet zijn
     for arg in sys.argv[1:]:
         if arg.startswith("--updated="):
@@ -4498,8 +4925,10 @@ def main():
         res = check_and_apply_updates()
         if res.get("ok") and res.get("updated"):
             upd_str = ",".join(res["updated"])
+            if is_port_in_use(PORT):
+                _request_running_server_shutdown(PORT)
             # Herstart het proces direct met de nieuw binnengehaalde code
-            os.execv(sys.executable, [sys.executable, os.path.abspath(__file__), f"--updated={upd_str}"])
+            _restart_self([f"--updated={upd_str}"])
 
     if not os.path.exists(MASTER_EXCEL_PATH) and os.path.exists(VOORWAARDEN_PATH):
         customers = parse_voorwaarden_excel(VOORWAARDEN_PATH)
@@ -4512,10 +4941,11 @@ def main():
         print(f"  VDM Prijslijst Studio draait al op {url}!")
         print("  Het scherm wordt nu geopend in je browser...")
         print("=" * 68)
-        try:
-            webbrowser.open(url)
-        except Exception:
-            pass
+        if open_browser:
+            try:
+                webbrowser.open(url)
+            except Exception:
+                pass
         return
 
     print("=" * 68)
@@ -4523,15 +4953,23 @@ def main():
     print(f"  Open in je browser: {url}")
     print("  Druk op Ctrl+C om af te sluiten.")
     print("=" * 68)
-    try:
-        webbrowser.open(url)
-    except Exception:
-        pass
+    if open_browser:
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
     server = ReusableHTTPServer(("127.0.0.1", PORT), StudioHandler)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nAfgesloten.")
+    finally:
+        server.server_close()
+
+    if PENDING_RESTART_ARGS is not None:
+        args = list(PENDING_RESTART_ARGS)
+        PENDING_RESTART_ARGS = None
+        _restart_self(args)
 
 
 if __name__ == "__main__":
