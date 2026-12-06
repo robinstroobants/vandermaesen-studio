@@ -13,6 +13,7 @@ import csv
 import json
 import email
 import ssl
+import time
 import urllib.error
 import urllib.request
 from email import policy
@@ -22,7 +23,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 # Zodra je de GitHub repo aanmaakt, vul je hier de raw base URL in voor 1-klik updates bij Nick:
 GITHUB_RAW_BASE_URL = os.environ.get(
     "VDM_UPDATE_URL",
@@ -1520,6 +1521,11 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
         mode = customer["meha_mode"]
         if mode in ("LENAERS", "LMDP"):
             src_col = "M" if mode == "LENAERS" else "N"
+            if 9 in rmap:
+                for col_k, c_el in rmap[9][1].items():
+                    if str(get_cell_val(c_el, ssm) or "").strip().upper() == mode:
+                        src_col = col_k
+                        break
             for r_idx in range(10, 41):
                 if r_idx in rmap:
                     _, cmap = rmap[r_idx]
@@ -2328,6 +2334,35 @@ def audit_workbook_security(xlsx_path):
         }
 
 
+def _resolve_github_raw_base(base_url, ssl_ctx):
+    """Lost een raw.githubusercontent.com/<owner>/<repo>/<branch> URL op naar de actuele commit-SHA (0s CDN-cache)."""
+    clean = (base_url or "").rstrip("/")
+    m = re.match(r"^https://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)$", clean)
+    if not m:
+        return clean
+    owner, repo, branch = m.groups()
+    if re.fullmatch(r"[0-9a-fA-F]{40}", branch):
+        return clean
+    api_url = f"https://api.github.com/repos/{owner}/{repo}/commits/{branch}"
+    try:
+        req = urllib.request.Request(
+            api_url,
+            headers={
+                "User-Agent": "VDM-Studio-Updater",
+                "Accept": "application/vnd.github.sha",
+                "Cache-Control": "no-cache",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=4.0, context=ssl_ctx) as resp:
+            if resp.status == 200:
+                sha = resp.read().decode("utf-8", errors="ignore").strip()
+                if re.fullmatch(r"[0-9a-fA-F]{40}", sha):
+                    return f"https://raw.githubusercontent.com/{owner}/{repo}/{sha}"
+    except Exception:
+        pass
+    return clean
+
+
 def check_and_apply_updates():
     """
     Haalt via puur Python (zonder dat Git op Nicks HP EliteBook nodig is)
@@ -2344,6 +2379,8 @@ def check_and_apply_updates():
         }
     updated_files = []
     ssl_ctx = ssl.create_default_context()
+    raw_base = _resolve_github_raw_base(GITHUB_RAW_BASE_URL, ssl_ctx)
+    cache_bust = int(time.time())
     sync_targets = (
         ("vdm_engine.py", b"VDM Prijslijst Studio"),
         ("app.py", b"VDM Prijslijst Studio"),
@@ -2353,10 +2390,17 @@ def check_and_apply_updates():
         ("static/weekplan.js", b"VDM Weekplanning"),
     )
     for rel_path, marker in sync_targets:
-        url = f"{GITHUB_RAW_BASE_URL.rstrip('/')}/{rel_path}"
+        url = f"{raw_base}/{rel_path}?t={cache_bust}"
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "VDM-Studio-Updater"})
-            with urllib.request.urlopen(req, timeout=2.5, context=ssl_ctx) as resp:
+            req = urllib.request.Request(
+                url,
+                headers={
+                    "User-Agent": "VDM-Studio-Updater",
+                    "Cache-Control": "no-cache",
+                    "Pragma": "no-cache",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=8.0, context=ssl_ctx) as resp:
                 if resp.status == 200:
                     new_bytes = resp.read()
                     if marker in new_bytes:
