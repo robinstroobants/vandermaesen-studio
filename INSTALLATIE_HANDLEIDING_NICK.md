@@ -1,6 +1,6 @@
-# 📘 Handleiding & Installatie: VDM Prijslijst Studio (HP EliteBook / Windows)
+# 📘 Handleiding & Installatie: VDM Prijslijst Studio (HP EliteBook 6 G1i 16 / Windows)
 
-Deze handleiding legt stap voor stap (zonder technisch jargon) uit hoe je de **VDM Prijslijst Studio** op je **HP EliteBook** zet en hoe je jouw (gevoelige) Excel-bestanden toevoegt.
+Deze handleiding legt stap voor stap (zonder technisch jargon) uit hoe je de **VDM Prijslijst Studio** op je **HP EliteBook 6 G1i 16** zet en hoe je jouw (gevoelige) Excel-bestanden toevoegt.
 
 > **🔒 100% Veilig & Lokaal:**
 > De tool draait volledig op je eigen laptop. Omwille van strikte vertrouwelijkheid bevat de programmacode **geen enkele prijslijst of klantenlijst**. Al jouw gevoelige bestanden (zowel je Excel-bronbestanden als de gegenereerde `output/`) worden bewaard in één afgeschermde map **`confidential/`** en verlaten **nooit** je computer.
@@ -52,7 +52,7 @@ Wil je de bestanden liever zelf met de hand in de map zetten? Zowel je bron-prij
  │    └── 📁 output/                              (Hier rollen alle kant-en-klare bestanden uit!)
  │         ├── 📁 01_Prijslijsten_Klanten/        (Alle 74 opgeschoonde Excel-prijslijsten per klant)
  │         ├── 📁 02_Outlook_Conceptmails/        (Alle 74 kant-en-klare Outlook .eml mails met bijlage)
- │         └── 📁 03_Navision_Export/             (Kant-en-klare lijst met RGK-kortingen & prijzen)
+ │         └── 📁 03_Dynamics_FO_Export/          (Kant-en-klare Microsoft Dynamics 365 F&O importlijst)
  │
  └── 📁 assets/ & 📁 templates/mails/         <-- Zitten al ingebouwd! (Logo & standaard e-mailsjablonen)
 ```
@@ -77,13 +77,17 @@ Wil je de bestanden liever zelf met de hand in de map zetten? Zowel je bron-prij
    - Dubbelklik op **`Start_VDM_Studio_Windows.bat`**.
    - *Automatische Updates:* Bij het opstarten controleert de tool op de achtergrond (zonder dat je iets hoeft te doen) of Robin een verbetering heeft klaargezet. Enkel als er daadwerkelijk een nieuwe update is binnengehaald, zie je bovenaan een groene melding.
    - Je internetbrowser (Edge of Chrome) opent automatisch het **VDM Prijslijst Studio** dashboard. *(Let op: laat het kleine zwarte venstertje op de achtergrond openstaan zolang je in de Studio werkt).*
-2. **Ingangsdatum & Mailtekst kiezen:**
+2. **Ingangsdatum, Mailtekst & Afbeelding (bv. Kerstlogo) kiezen:**
    - Kies bovenaan bij **Ingangsdatum** de startdatum van de nieuwe prijzen (bv. `01/06/2026`). De tool past dan automatisch overal `1 juni 2026`, `1/6/26` én de bestandsnamen aan.
-   - Wil je de tekst van de e-mail aanpassen? Klik rechtsboven op de blauwe tegel **✉️ Markdown Mailer ↗**. Daar kan je de mailtekst aanpassen en direct rechts een voorbeeld per klant bekijken.
+   - Wil je de tekst of de **afbeelding in de e-mail** aanpassen (bv. een kerstlogo of feestdagen-banner)? Klik rechtsboven op **✉️ Markdown Mailer ↗**. Bovenaan klik je op **`🖼️ Andere afbeelding kiezen`** (PNG, JPG, GIF of WebP), je kan meteen de breedte aanpassen en rechts live het resultaat zien. Na de feestdagen zet je met 1 klik op **`↩️ Standaard logo`** het gewone Vandermaesen-logo terug.
 3. **Genereren (1 klik):**
    - Klik in de eerste tegel (**Prijslijsten & Outlook Mails**) op de groene knop **`⚡ Genereer`**.
-   - Na **~10 seconden** zijn alle 74 prijslijsten, alle 74 Outlook-conceptmails én het Navision-bestand klaar in **`confidential/output/`**!
-4. **Controleren & Verzenden in Outlook:**
+   - Na **~10 seconden** zijn alle 74 prijslijsten, alle 74 Outlook-conceptmails én het **Microsoft Dynamics 365 F&O importbestand** klaar in **`confidential/output/`**!
+4. **Controleren, Dynamics 365 F&O importeren & Verzenden in Outlook:**
    - Klik op **`📂 Open Output Map`** (opent automatisch `confidential/output/`).
-   - In **`01_Prijslijsten_Klanten`** staan alle schone Excel-prijslijsten.
-   - In **`02_Outlook_Conceptmails`** staan alle 74 e-mails klaar. Dubbelklik op een `.eml`-bestand: **Outlook opent direct de volledige e-mail** (met juiste ontvanger, onderwerp, persoonlijke aanspreking, Vandermaesen-logo én de juiste klant-Excel al als bijlage toegevoegd). Je hoeft enkel nog op **Verzenden** te klikken!
+   - In **`01_Prijslijsten_Klanten`** staan alle schone Excel-prijslijsten (0 formules, 0 externe koppelingen).
+   - In **`02_Outlook_Conceptmails`** staan alle 74 e-mails klaar. Dubbelklik op een `.eml`-bestand: **Outlook opent direct de volledige e-mail** (met juiste ontvanger, onderwerp, persoonlijke aanspreking, logo/afbeelding én de juiste klant-Excel al als bijlage toegevoegd). Je hoeft enkel nog op **Verzenden** te klikken!
+   - In **`03_Dynamics_FO_Export`** staat `Dynamics_FO_Importlijst_prijzen_YYYYMMDD.xlsx` met 3 tabbladen:
+     1. **`1_D365FO_Importlijst`**: uitgeklapte importlijst per staffel (`Art nr`, `Configuratie` met `RAL 9005B` / `RAL 7016S` / `RAL 7016M`, `Hoev vanaf`, `Bruto prijs`, `Omschrijving`, `Ingangsdatum`).
+     2. **`2_Brutoprijzen_Staffels`**: overzicht per artikel (stukprijs / vol pak / staffel 1 / staffel 2) als harde waarden.
+     3. **`3_D365FO_Klantkortingen`**: alle actieve klantkortingen per kortingsgroep.

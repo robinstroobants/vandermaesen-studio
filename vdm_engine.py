@@ -13,6 +13,7 @@ import csv
 import json
 import email
 import ssl
+import urllib.error
 import urllib.request
 from email import policy
 from email.message import EmailMessage
@@ -21,7 +22,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"
 # Zodra je de GitHub repo aanmaakt, vul je hier de raw base URL in voor 1-klik updates bij Nick:
 GITHUB_RAW_BASE_URL = os.environ.get(
     "VDM_UPDATE_URL",
@@ -52,9 +53,35 @@ ET.register_namespace("", NS_MAIN)
 ET.register_namespace("r", NS_REL)
 ET.register_namespace("mc", "http://schemas.openxmlformats.org/markup-compatibility/2006")
 ET.register_namespace("x14ac", "http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac")
+ET.register_namespace("x15", "http://schemas.microsoft.com/office/spreadsheetml/2010/11/main")
 ET.register_namespace("xr", "http://schemas.microsoft.com/office/spreadsheetml/2014/revision")
 ET.register_namespace("xr2", "http://schemas.microsoft.com/office/spreadsheetml/2015/revision2")
 ET.register_namespace("xr3", "http://schemas.microsoft.com/office/spreadsheetml/2016/revision3")
+ET.register_namespace("xr6", "http://schemas.microsoft.com/office/spreadsheetml/2016/revision6")
+ET.register_namespace("xr10", "http://schemas.microsoft.com/office/spreadsheetml/2016/revision10")
+ET.register_namespace("xcalcf", "http://schemas.microsoft.com/office/spreadsheetml/2018/calcfeatures")
+
+
+def serialize_ooxml_part(root, default_ns=None):
+    """Serialize an OOXML ElementTree part cleanly and ensure mc:Ignorable only lists declared prefixes."""
+    raw = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    text = raw.decode("utf-8")
+    if default_ns is not None and f'xmlns:ns0="{default_ns}"' in text:
+        text = text.replace(f'xmlns:ns0="{default_ns}"', f'xmlns="{default_ns}"')
+        text = text.replace("<ns0:", "<").replace("</ns0:", "</")
+    m_open = re.search(r"<[A-Za-z_][^>]*>", text[text.find("?>") + 2:] if "?>" in text else text)
+    if m_open and "mc:Ignorable=" in m_open.group(0):
+        offset = (text.find("?>") + 2) if "?>" in text else 0
+        tag_start = offset + m_open.start()
+        tag_end = offset + m_open.end()
+        open_tag = text[tag_start:tag_end]
+        declared = set(re.findall(r'xmlns:([A-Za-z0-9_.-]+)=', open_tag))
+        def _fix_ignorable(match):
+            prefixes = [p for p in match.group(1).split() if p in declared]
+            return f' mc:Ignorable="{" ".join(prefixes)}"' if prefixes else ""
+        fixed_tag = re.sub(r'\s+mc:Ignorable="([^"]*)"', _fix_ignorable, open_tag)
+        text = text[:tag_start] + fixed_tag + text[tag_end:]
+    return text.encode("utf-8")
 
 NL_MAANDEN = [
     "", "januari", "februari", "maart", "april", "mei", "juni",
@@ -151,6 +178,8 @@ DEFAULT_SETTINGS = {
     "template_nl": "prijsstijging_algemeen_nl.md",
     "template_fr": "prijsstijging_algemeen_fr.md",
     "pas_begindatum_aan_in_excel": False,
+    "mail_logo_file": "",
+    "mail_logo_width": 215,
 }
 
 
@@ -282,8 +311,14 @@ def save_mail_template(filename, naam, taal, onderwerp, body):
     return safe_fn
 
 
-def markdown_to_html_and_text(md_text, lang="NL", cid_logo="vdm_logo_001"):
+def markdown_to_html_and_text(md_text, lang="NL", cid_logo="vdm_logo_001", logo_width=215):
     """Converteert een ingevulde Markdown mailtemplate naar nette HTML (incl. VDM handtekening) en Plain Text."""
+    try:
+        w = max(60, min(800, int(logo_width)))
+    except Exception:
+        w = 215
+    img_tag = f'<img src="cid:{cid_logo}" alt="Vandermaesen" width="{w}" style="max-width:100%;height:auto;">'
+
     if lang == "FR":
         sig_html = f"""<p style="color:#595959;">Cordialement,</p>
 <p><strong>Nick Cuppers</strong><br>
@@ -291,7 +326,7 @@ Téléphone: +32 13 66 20 79<br>
 Email: <a href="mailto:nick@vandermaesen-nv.com">nick@vandermaesen-nv.com</a><br>
 <a href="https://vandermaesenafsluitingen.be/">https://vandermaesenafsluitingen.be/</a><br>
 Hulsterweg 19 – BE 3980 Tessenderlo – Ham</p>
-<p><img src="cid:{cid_logo}" alt="Vandermaesen" width="215"></p>"""
+<p>{img_tag}</p>"""
         sig_txt = (
             "Cordialement,\n\nNick Cuppers\nTéléphone: +32 13 66 20 79\n"
             "Email: nick@vandermaesen-nv.com\nhttps://vandermaesenafsluitingen.be/\n"
@@ -306,14 +341,14 @@ Email: <a href="mailto:nick@vandermaesen-nv.com">nick@vandermaesen-nv.com</a><br
 Hulsterweg 19 – BE 3980 Tessenderlo – Ham</p>
 <p style="font-size:9.5pt;color:#333;"><strong>Wil u snel onze offerte ontvangen? Klik dan op onderstaande knop, vervolledig de stappen en u ontvangt spoedig onze aanbieding.</strong></p>
 <p><a href="https://vandermaesenafsluitingen.be/" style="display:inline-block;background:#0078d4;color:#ffffff;text-decoration:none;padding:6px 16px;border-radius:999px;font-weight:bold;font-size:10pt;">Vraag een offerte aan</a></p>
-<p><img src="cid:{cid_logo}" alt="Vandermaesen" width="215"></p>"""
+<p>{img_tag}</p>"""
         sig_txt = (
             "Vriendelijke groeten,\n\nNick Cuppers\nTelefoon: +32 13 66 20 79\n"
             "Email: nick@vandermaesen-nv.com\nhttps://vandermaesenafsluitingen.be/\n"
             "Hulsterweg 19 – BE 3980 Tessenderlo – Ham"
         )
 
-    plain_text = md_text.replace("{{handtekening}}", sig_txt)
+    plain_text = md_text.replace("{{handtekening}}", sig_txt).replace("{{afbeelding}}", "")
     plain_text = re.sub(r"\*\*(.*?)\*\*", r"\1", plain_text)
     plain_text = re.sub(r"`(.*?)`", r"\1", plain_text)
 
@@ -326,6 +361,9 @@ Hulsterweg 19 – BE 3980 Tessenderlo – Ham</p>
             continue
         if b_strip == "{{handtekening}}":
             html_parts.append(sig_html)
+            continue
+        if b_strip == "{{afbeelding}}":
+            html_parts.append(f"<p>{img_tag}</p>")
             continue
 
         lines = b_strip.splitlines()
@@ -357,7 +395,7 @@ def _inline_md_to_html(text):
     return text
 
 
-def render_customer_mail_content(customer, xlsx_filename, settings=None, template_override=None):
+def render_customer_mail_content(customer, xlsx_filename, settings=None, template_override=None, logo_width_override=None):
     """Vult alle variabelen ({{aanspreking}}, {{ingangsdatum_lang}}, {{klantnaam}}, etc.) in voor een klant."""
     if settings is None:
         settings = load_campaign_settings()
@@ -399,7 +437,8 @@ def render_customer_mail_content(customer, xlsx_filename, settings=None, templat
         subj = subj.replace(k, str(v))
         filled_body = filled_body.replace(k, str(v))
 
-    html_body, plain_body = markdown_to_html_and_text(filled_body, lang=lang)
+    logo_w = logo_width_override if logo_width_override is not None else settings.get("mail_logo_width", 215)
+    html_body, plain_body = markdown_to_html_and_text(filled_body, lang=lang, logo_width=logo_w)
     return subj, html_body, plain_body
 
 
@@ -554,6 +593,21 @@ def parse_voorwaarden_excel(xlsx_path=VOORWAARDEN_PATH):
             ss_xml = ET.fromstring(z.read("xl/sharedStrings.xml"))
             for si in ss_xml.findall(".//main:si", ns):
                 ss.append("".join(t.text or "" for t in si.findall(".//main:t", ns)))
+
+        # Detecteer oranje gearceerde cellen (theme="5") = Franstalige klanten
+        orange_xf_indices = set()
+        if "xl/styles.xml" in z.namelist():
+            st_xml = ET.fromstring(z.read("xl/styles.xml"))
+            fills = []
+            for fill in st_xml.findall(".//main:fills/main:fill", ns):
+                pf = fill.find("main:patternFill", ns)
+                fg = pf.find("main:fgColor", ns) if pf is not None else None
+                fills.append(fg.attrib if fg is not None else {})
+            for idx_xf, xf in enumerate(st_xml.findall(".//main:cellXfs/main:xf", ns)):
+                fid = int(xf.attrib.get("fillId", 0))
+                if 0 <= fid < len(fills) and fills[fid].get("theme") == "5":
+                    orange_xf_indices.add(idx_xf)
+
         sh_xml = ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
 
         customers = []
@@ -564,9 +618,14 @@ def parse_voorwaarden_excel(xlsx_path=VOORWAARDEN_PATH):
             if r_idx <= 3:
                 continue
             row_dict = {}
+            is_orange_fr = False
             for c in r.findall("main:c", ns):
                 ref = c.attrib.get("r")
                 col, _ = split_cell_ref(ref)
+                if col in ("A", "B"):
+                    s_attr = c.attrib.get("s")
+                    if s_attr and s_attr.isdigit() and int(s_attr) in orange_xf_indices:
+                        is_orange_fr = True
                 ctype = c.attrib.get("t")
                 v_el = c.find("main:v", ns)
                 val = v_el.text if v_el is not None else ""
@@ -623,9 +682,9 @@ def parse_voorwaarden_excel(xlsx_path=VOORWAARDEN_PATH):
                 elif "DE PRIL" in klantnaam.upper() or "LM" in klantnaam.upper():
                     meha_mode = "LMDP"
 
-            lang = "FR" if klantnaam.upper() in KNOWN_FRENCH_CLIENTS or any(
+            lang = "FR" if (is_orange_fr or klantnaam.upper() in KNOWN_FRENCH_CLIENTS or any(
                 w in klantnaam.upper() for w in ["SPRL", "SRL", "CLÔTURES", "CLOTURES"]
-            ) else "NL"
+            )) else "NL"
 
             is_anma = "ANMABETON" in klantnaam.upper()
             email_addr = "anmabeton@hotmail.be" if is_anma else ""
@@ -775,7 +834,7 @@ def parse_master_klantenconfig_complete(xlsx_path=MASTER_EXCEL_PATH):
             "row_nr": row_nr,
             "actief": g("Actief", "JA").upper() == "JA",
             "groep": g("Groep", "STANDAARD_ROOD"),
-            "klantnr": g("Klantnr (Navision)", ""),
+            "klantnr": g("Klantnr (Dynamics F&O)", "") or g("Klantnr (Navision)", ""),
             "klantnaam": g("Klantnaam", ""),
             "taal": g("Taal", "NL").upper() or "NL",
             "contactpersoon": g("Contactpersoon (Voornaam)", ""),
@@ -1004,7 +1063,7 @@ def generate_master_klantenconfig_excel(customers=None, out_path=MASTER_EXCEL_PA
         "ID",
         "Actief",
         "Groep",
-        "Klantnr (Navision)",
+        "Klantnr (Dynamics F&O)",
         "Klantnaam",
         "Taal",
         "Contactpersoon (Voornaam)",
@@ -1443,14 +1502,19 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
                 parts = ref.split(":")
                 if any(split_cell_ref(p)[0] in cols_to_strip for p in parts):
                     merge_parent.remove(mc)
-            if len(merge_parent.findall(f"{{{NS_MAIN}}}mergeCell")) == 0:
+            remaining_merges = merge_parent.findall(f"{{{NS_MAIN}}}mergeCell")
+            if len(remaining_merges) == 0:
                 sh_root.remove(merge_parent)
+            else:
+                merge_parent.set("count", str(len(remaining_merges)))
 
     cols_el = sh_root.find(f"{{{NS_MAIN}}}cols")
     if cols_el is not None:
         for col_el in list(cols_el.findall(f"{{{NS_MAIN}}}col")):
             if col_el.attrib.get("hidden") in ("1", "true"):
                 cols_el.remove(col_el)
+        if len(cols_el.findall(f"{{{NS_MAIN}}}col")) == 0:
+            sh_root.remove(cols_el)
 
     for f_parent in sh_root.findall(f".//{{{NS_MAIN}}}c"):
         f_el = f_parent.find(f"{{{NS_MAIN}}}f")
@@ -1526,6 +1590,8 @@ def generate_customer_workbook(customer, bron_path=None, out_dir=None, settings=
                             dn.text = dn.text.replace("$K$", "$I$")
                     else:
                         def_names_el.remove(dn)
+            if len(def_names_el.findall(f"{{{NS_MAIN}}}definedName")) == 0:
+                wb_root.remove(def_names_el)
 
         for rel in list(rels_root):
             rid = rel.attrib.get("Id")
@@ -1554,7 +1620,7 @@ def generate_customer_workbook(customer, bron_path=None, out_dir=None, settings=
         for sh_name, target_path in sheet_order:
             sh_root = ET.fromstring(zin.read(target_path))
             apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, settings=settings)
-            modified_sheets_bytes[target_path] = ET.tostring(sh_root, encoding="utf-8", xml_declaration=True)
+            modified_sheets_bytes[target_path] = serialize_ooxml_part(sh_root)
 
         with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zout:
             for item in zin.infolist():
@@ -1568,11 +1634,11 @@ def generate_customer_workbook(customer, bron_path=None, out_dir=None, settings=
                     if base_sheet not in kept_sheet_targets:
                         continue
                 if fn == "xl/workbook.xml":
-                    zout.writestr(fn, ET.tostring(wb_root, encoding="utf-8", xml_declaration=True))
+                    zout.writestr(fn, serialize_ooxml_part(wb_root))
                 elif fn == "xl/_rels/workbook.xml.rels":
-                    zout.writestr(fn, ET.tostring(rels_root, encoding="utf-8", xml_declaration=True))
+                    zout.writestr(fn, serialize_ooxml_part(rels_root, default_ns=NS_PKG_REL))
                 elif fn == "[Content_Types].xml":
-                    zout.writestr(fn, ET.tostring(ct_root, encoding="utf-8", xml_declaration=True))
+                    zout.writestr(fn, serialize_ooxml_part(ct_root, default_ns=NS_CT))
                 elif fn == "xl/sharedStrings.xml":
                     zout.writestr(fn, ssm.to_bytes())
                 elif fn in modified_sheets_bytes:
@@ -1587,19 +1653,130 @@ def generate_customer_workbook(customer, bron_path=None, out_dir=None, settings=
 # E-MAIL GENERATOR (.EML MET MARKDOWN TEMPLATE, LOGO & BIJLAGE)
 # ==============================================================================
 
-_CACHED_LOGO_BYTES = None
+def _detect_image_subtype(raw_bytes, filename=""):
+    """Bepaal betrouwbaar het afbeeldingstype (png, jpeg, gif, webp) uit magic bytes of extensie."""
+    if raw_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if raw_bytes.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if raw_bytes.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if len(raw_bytes) >= 12 and raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return "webp"
+    ext = os.path.splitext(filename or "")[1].lower().lstrip(".")
+    if ext in ("jpg", "jpeg"):
+        return "jpeg"
+    if ext in ("png", "gif", "webp"):
+        return ext
+    return None
+
+
+def get_active_mail_logo(settings=None):
+    """Geeft de actieve mail-afbeelding terug (aangepaste afbeelding in confidential/data/ of standaard vdm_logo.png)."""
+    if settings is None:
+        settings = load_campaign_settings()
+    try:
+        width = max(60, min(800, int(settings.get("mail_logo_width") or 215)))
+    except Exception:
+        width = 215
+
+    custom_fn = str(settings.get("mail_logo_file") or "").strip()
+    if custom_fn:
+        custom_path = os.path.join(DATA_DIR, os.path.basename(custom_fn))
+        if os.path.exists(custom_path):
+            with open(custom_path, "rb") as f:
+                raw = f.read()
+            subtype = _detect_image_subtype(raw, custom_fn) or "png"
+            ext = "jpg" if subtype == "jpeg" else subtype
+            return {
+                "bytes": raw,
+                "subtype": subtype,
+                "mime": f"image/{subtype}",
+                "filename": os.path.basename(custom_fn),
+                "cid_filename": f"mail_image.{ext}",
+                "is_custom": True,
+                "width": width,
+            }
+
+    if os.path.exists(LOGO_PATH):
+        with open(LOGO_PATH, "rb") as f:
+            raw = f.read()
+        return {
+            "bytes": raw,
+            "subtype": "png",
+            "mime": "image/png",
+            "filename": "vdm_logo.png",
+            "cid_filename": "image001.png",
+            "is_custom": False,
+            "width": width,
+        }
+
+    return {
+        "bytes": b"",
+        "subtype": "png",
+        "mime": "image/png",
+        "filename": "",
+        "cid_filename": "image001.png",
+        "is_custom": False,
+        "width": width,
+    }
+
+
+def save_custom_mail_logo(filename, raw_bytes, width=None):
+    """Slaat een eigen afbeelding (bv. kerstlogo / feestdagenbanner) veilig op in confidential/data/."""
+    subtype = _detect_image_subtype(raw_bytes, filename)
+    if not subtype:
+        raise ValueError("Ongeldig afbeeldingsformaat. Gebruik een PNG, JPG, GIF of WebP bestand.")
+
+    os.makedirs(DATA_DIR, exist_ok=True)
+    settings = load_campaign_settings()
+
+    old_fn = str(settings.get("mail_logo_file") or "").strip()
+    if old_fn:
+        old_path = os.path.join(DATA_DIR, os.path.basename(old_fn))
+        if os.path.exists(old_path):
+            try:
+                os.remove(old_path)
+            except OSError:
+                pass
+
+    base_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", os.path.basename(filename or f"custom_logo.{subtype}")).strip("_")
+    if not base_name:
+        base_name = f"custom_logo.{subtype}"
+    stored_fn = f"mail_logo_{base_name}"
+    dest = os.path.join(DATA_DIR, stored_fn)
+    with open(dest, "wb") as f:
+        f.write(raw_bytes)
+
+    settings["mail_logo_file"] = stored_fn
+    if width is not None:
+        try:
+            settings["mail_logo_width"] = max(60, min(800, int(width)))
+        except Exception:
+            pass
+    save_campaign_settings(settings)
+    return get_active_mail_logo(settings), settings
+
+
+def reset_custom_mail_logo():
+    """Herstelt het standaard Vandermaesen logo en standaard breedte (215px)."""
+    settings = load_campaign_settings()
+    old_fn = str(settings.get("mail_logo_file") or "").strip()
+    if old_fn:
+        old_path = os.path.join(DATA_DIR, os.path.basename(old_fn))
+        if os.path.exists(old_path):
+            try:
+                os.remove(old_path)
+            except OSError:
+                pass
+    settings["mail_logo_file"] = ""
+    settings["mail_logo_width"] = 215
+    save_campaign_settings(settings)
+    return get_active_mail_logo(settings), settings
 
 
 def get_vdm_logo_bytes():
-    global _CACHED_LOGO_BYTES
-    if _CACHED_LOGO_BYTES is not None:
-        return _CACHED_LOGO_BYTES
-    if os.path.exists(LOGO_PATH):
-        with open(LOGO_PATH, "rb") as f:
-            _CACHED_LOGO_BYTES = f.read()
-        return _CACHED_LOGO_BYTES
-    _CACHED_LOGO_BYTES = b""
-    return _CACHED_LOGO_BYTES
+    return get_active_mail_logo()["bytes"]
 
 
 def generate_customer_eml(customer, xlsx_path, out_dir=None, settings=None):
@@ -1630,10 +1807,14 @@ def generate_customer_eml(customer, xlsx_path, out_dir=None, settings=None):
     msg.set_content(plain_body)
     msg.add_alternative(html_body, subtype="html")
 
-    logo_bytes = get_vdm_logo_bytes()
-    if logo_bytes:
+    logo = get_active_mail_logo(settings)
+    if logo["bytes"]:
         msg.get_payload()[1].add_related(
-            logo_bytes, maintype="image", subtype="png", cid="<vdm_logo_001>", filename="image001.png"
+            logo["bytes"],
+            maintype="image",
+            subtype=logo["subtype"],
+            cid="<vdm_logo_001>",
+            filename=logo["cid_filename"],
         )
 
     with open(xlsx_path, "rb") as f:
@@ -1652,30 +1833,69 @@ def generate_customer_eml(customer, xlsx_path, out_dir=None, settings=None):
 
 
 # ==============================================================================
-# NAVISION EXPORT & AUTO-UPDATER
+# MICROSOFT DYNAMICS 365 F&O EXPORT & AUTO-UPDATER
 # ==============================================================================
 
-def generate_navision_export(customers=None, bron_path=BRON_NL_PATH, out_dir=None, settings=None):
+D365_TAB_ORDER = [
+    "RP", "SP", "TOEBEH", "DS 2D", "PREST 3D", "VPI", "VPZ", "VPUS", "VPUB",
+    "VP + VOET", "SKP", "VDM GP", "VLP GP", "MEHA GP", "VDM BAND", "BPH",
+    "EP", "DP", "EPDS", "DPDS", "VPB", "RP SCHETS", "RP PRES", "PK", "PK DS",
+    "PP SETS", "SLOTEN",
+]
+
+
+def map_d365fo_config(cfg_raw, sh_name, art_nr):
+    """Vertaalt bronfile-configuratie naar de exacte Microsoft Dynamics 365 F&O variantcode."""
+    cfg = str(cfg_raw or "").strip()
+    if not cfg or cfg == "0":
+        return ""
+    up = cfg.upper()
+    if up == "RAL 9005":
+        # Niet-gepoedercoate artikelen (VDM BAND & Spuitbus P102272) behouden exact 'RAL 9005'
+        if sh_name == "VDM BAND" or art_nr == "P102272":
+            return "RAL 9005"
+        return "RAL 9005B"
+    if up == "RAL 7016 STR":
+        return "RAL 7016M" if sh_name == "MEHA GP" else "RAL 7016S"
+    if up == "RAL 9005 STR":
+        return "RAL 9005M" if sh_name == "MEHA GP" else "RAL 9005S"
+    return cfg
+
+
+def generate_dynamics_fo_export(customers=None, bron_path=None, out_dir=None, settings=None):
+    """
+    Genereert de kant-en-klare Microsoft Dynamics 365 F&O import-Excel met 3 tabbladen:
+      1. 1_D365FO_Importlijst    — Uitgeklapte F&O importlijst per staffel (Art nr | Configuratie | Hoev vanaf | Bruto prijs | Omschrijving)
+      2. 2_Brutoprijzen_Staffels — Overzichtstabel per artikel (Stukprijs / Vol pak / Staffel 1 / Staffel 2) als harde waarden
+      3. 3_D365FO_Klantkortingen — Overzicht van alle klantkortingen (Trade Agreements / kortingsgroepen)
+    """
     if settings is None:
         settings = load_campaign_settings()
     dvars = get_date_variables(settings.get("ingangsdatum_iso", "2026-06-01"))
-    bdat_nav = dvars["ingangsdatum_ddmmyyyy"]
+    bdat_iso = dvars["ingangsdatum_iso"]
+    bdat_eu = dvars["ingangsdatum_ddmmyyyy"]
+
+    if bron_path is None:
+        nl_file = settings.get("bron_nl", "Art. Prijzen_BRON_20260601.xlsx")
+        candidate = os.path.join(RAW_DIR, nl_file)
+        bron_path = candidate if os.path.exists(candidate) else BRON_NL_PATH
 
     if customers is None:
         customers = [c for c in load_config_json() if c.get("actief")]
     if out_dir is None:
-        out_dir = os.path.join(OUT_DIR, "03_Navision_Export")
+        out_dir = os.path.join(OUT_DIR, "03_Dynamics_FO_Export")
     os.makedirs(out_dir, exist_ok=True)
 
-    rgk_rows = [[
-        "Verkooptype",
-        "Verkoopcode (Klantnr)",
+    # 1. Klantkortingen voor Dynamics 365 F&O (Trade Agreements overzicht)
+    disc_rows = [[
+        "AccountCode",
+        "AccountRelation (Klantnr)",
         "Klantnaam",
-        "Type",
-        "Code (Artikelkortingsgroep)",
-        "Minimumaantal",
-        "Regelkorting %",
-        "Begindatum",
+        "ItemCode",
+        "ItemRelation (Kortingsgroep)",
+        "QuantityAmountFrom",
+        "Percent1 (Korting %)",
+        "FromDate",
         "Opmerking",
     ]]
     for c in customers:
@@ -1684,115 +1904,218 @@ def generate_navision_export(customers=None, bron_path=BRON_NL_PATH, out_dir=Non
         if c["korting_rp"] != 0:
             for grp in ("RP", "SP"):
                 if grp in c["tabbladen"]:
-                    rgk_rows.append(["Klant", knr, knaam, "Artikelkortingsgroep", grp, 1, round(c["korting_rp"] * 100, 2), bdat_nav, c["korting_rp_note"]])
+                    disc_rows.append(["Table", knr, knaam, "Group", grp, 1, round(c["korting_rp"] * 100, 2), bdat_iso, c["korting_rp_note"]])
         if c["korting_vpi"] != 0 and "VPI" in c["tabbladen"]:
-            rgk_rows.append(["Klant", knr, knaam, "Artikelkortingsgroep", "VPI", 1, round(c["korting_vpi"] * 100, 2), bdat_nav, ""])
+            disc_rows.append(["Table", knr, knaam, "Group", "VPI", 1, round(c["korting_vpi"] * 100, 2), bdat_iso, ""])
         if "VDM BAND" in c["tabbladen"] and not c["band_op_aanvraag"]:
             if c["korting_band_stuk"] > 0:
-                rgk_rows.append(["Klant", knr, knaam, "Artikelkortingsgroep", "VDMBAND", 1, round(c["korting_band_stuk"] * 100, 2), bdat_nav, "Stukkorting"])
+                disc_rows.append(["Table", knr, knaam, "Group", "VDMBAND", 1, round(c["korting_band_stuk"] * 100, 2), bdat_iso, "Stukkorting"])
             if c["korting_band_pallet"] > 0:
-                rgk_rows.append(["Klant", knr, knaam, "Artikelkortingsgroep", "VDMBAND", 200, round(c["korting_band_pallet"] * 100, 2), bdat_nav, "Volle pallet"])
+                disc_rows.append(["Table", knr, knaam, "Group", "VDMBAND", 200, round(c["korting_band_pallet"] * 100, 2), bdat_iso, "Volle pallet"])
         if "BPH" in c["tabbladen"] and c["korting_bph_pallet"] > 0:
-            rgk_rows.append(["Klant", knr, knaam, "Artikelkortingsgroep", "BPH", 600, round(c["korting_bph_pallet"] * 100, 2), bdat_nav, "Volle pallet"])
+            disc_rows.append(["Table", knr, knaam, "Group", "BPH", 600, round(c["korting_bph_pallet"] * 100, 2), bdat_iso, "Volle pallet"])
         if c["korting_ep_lt10"] > 0 or c["korting_ep_ge10"] > 0:
             poort_groups = [("EP", "EP", 1, 10), ("DP", "DP", 1, 10), ("EPDS", "EPDS", 1, 10), ("DPDS", "DPDS", 1, 10)]
             if c["pk_apart"]:
                 poort_groups += [("PK", "PK", 1, 10), ("PK DS", "PKDS", 1, 10), ("PP SETS", "PP", 1, 30), ("SLOTEN", "SLOT", 1, 30)]
-            for tab_name, nav_code, min1, min2 in poort_groups:
+            for tab_name, grp_code, min1, min2 in poort_groups:
                 if tab_name in c["tabbladen"]:
-                    rgk_rows.append(["Klant", knr, knaam, "Artikelkortingsgroep", nav_code, min1, round(c["korting_ep_lt10"] * 100, 2), bdat_nav, f"Afname < {min2}"])
-                    rgk_rows.append(["Klant", knr, knaam, "Artikelkortingsgroep", nav_code, min2, round(c["korting_ep_ge10"] * 100, 2), bdat_nav, f"Afname >= {min2}"])
+                    disc_rows.append(["Table", knr, knaam, "Group", grp_code, min1, round(c["korting_ep_lt10"] * 100, 2), bdat_iso, f"Afname < {min2}"])
+                    disc_rows.append(["Table", knr, knaam, "Group", grp_code, min2, round(c["korting_ep_ge10"] * 100, 2), bdat_iso, f"Afname >= {min2}"])
 
-    art_rows = [[
-        "Tabblad",
-        "Artikelengroep",
-        "Artikelnr.",
-        "Variantcode (Configuratie)",
+    # 2. Brutoprijzen + staffels uit bronfile (exacte opbouw zoals Nicks Importlijst prijzen)
+    staffel_rows = [[
+        "Art nr",
+        "Configuratie",
         "Omschrijving",
-        "Eenheidscode (EC)",
-        "Minimumaantal (Staffel)",
-        "Eenheidsprijs (€/st)",
-        "Begindatum",
+        "Stukprijs: Hoev vanaf",
+        "Stukprijs: Bruto prijs",
+        "Vol pak/doos/pallet: Hoev vanaf",
+        "Vol pak/doos/pallet: Bruto prijs",
+        "Staffel 1: Hoev vanaf",
+        "Staffel 1: Bruto prijs",
+        "Staffel 2: Hoev vanaf",
+        "Staffel 2: Bruto prijs",
     ]]
+    d365_import_entries = []
+
     with zipfile.ZipFile(bron_path, "r") as z:
         ssm = SharedStringsManager(z.read("xl/sharedStrings.xml"))
         wb_root = ET.fromstring(z.read("xl/workbook.xml"))
         rels_root = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
         rid_to_target = {rel.attrib["Id"]: rel.attrib["Target"] for rel in rels_root}
 
+        sheet_targets = {}
         for sh_el in wb_root.findall(f".//{{{NS_MAIN}}}sheet"):
-            sh_name = sh_el.attrib.get("name")
-            if sh_name in ("Welkom", "MAATP", "RP VERPAKT", "VP + VOET"):
-                continue
-            target = "xl/" + rid_to_target[sh_el.attrib.get(f"{{{NS_REL}}}id")].lstrip("/")
-            sh_root = ET.fromstring(z.read(target))
+            sn = sh_el.attrib.get("name")
+            sheet_targets[sn] = "xl/" + rid_to_target[sh_el.attrib.get(f"{{{NS_REL}}}id")].lstrip("/")
+
+        ordered_tabs = [t for t in D365_TAB_ORDER if t in sheet_targets]
+        for sn in sheet_targets:
+            if sn not in ordered_tabs and sn not in ("Welkom", "MAATP", "RP VERPAKT"):
+                ordered_tabs.append(sn)
+
+        for sh_name in ordered_tabs:
+            sh_root = ET.fromstring(z.read(sheet_targets[sh_name]))
             rmap = build_row_map(sh_root)
-            art_grp = get_cell_val(rmap.get(2, (None, {}))[1].get("A"), ssm) or sh_name
 
             for r_idx in sorted(rmap.keys()):
                 if r_idx < 8:
                     continue
                 _, cmap = rmap[r_idx]
-                art_nr = str(get_cell_val(cmap.get("A"), ssm) or get_cell_val(cmap.get("B"), ssm) or "").strip()
+
+                if sh_name in ("VDM GP", "VLP GP"):
+                    art_nr = str(get_cell_val(cmap.get("B"), ssm) or "").strip()
+                    cfg_raw = str(get_cell_val(cmap.get("C"), ssm) or "").strip()
+                    oms = str(get_cell_val(cmap.get("D"), ssm) or "").strip()
+                else:
+                    art_nr = str(get_cell_val(cmap.get("A"), ssm) or "").strip()
+                    cfg_raw = str(get_cell_val(cmap.get("B"), ssm) or "").strip()
+                    oms = str(get_cell_val(cmap.get("C"), ssm) or "").strip()
+
                 if not re.match(r"^[PE]\d{5,7}$", art_nr):
                     continue
-                if sh_name in ("VDM GP", "VLP GP"):
-                    cfg = str(get_cell_val(cmap.get("C"), ssm) or "")
-                    oms = str(get_cell_val(cmap.get("D"), ssm) or "")
-                    ec = str(get_cell_val(cmap.get("E"), ssm) or "ST")
-                    per_pal = get_cell_float(cmap.get("F"), ssm) or 1
-                    bdat = excel_serial_to_date_str(get_cell_val(cmap.get("J"), ssm) or "46174")
-                    for col_p, mult in [("G", 1), ("H", 3), ("I", 5)]:
-                        p = get_cell_float(cmap.get(col_p), ssm)
-                        if p is not None:
-                            art_rows.append([sh_name, art_grp, art_nr, cfg, oms, ec, int(per_pal * mult), round(p, 4), bdat])
-                elif sh_name == "TOEBEH":
-                    cfg = str(get_cell_val(cmap.get("B"), ssm) or "")
-                    oms = str(get_cell_val(cmap.get("C"), ssm) or "")
-                    ec = str(get_cell_val(cmap.get("D"), ssm) or "ST")
-                    bdat = excel_serial_to_date_str(get_cell_val(cmap.get("K"), ssm) or "46174")
-                    for q_col, p_col in [("E", "F"), ("G", "H"), ("I", "J")]:
-                        q = get_cell_float(cmap.get(q_col), ssm)
-                        p = get_cell_float(cmap.get(p_col), ssm)
-                        if q is not None and p is not None:
-                            art_rows.append([sh_name, art_grp, art_nr, cfg, oms, ec, int(q), round(p, 4), bdat])
-                elif sh_name == "RP":
-                    cfg = str(get_cell_val(cmap.get("B"), ssm) or "")
-                    oms = str(get_cell_val(cmap.get("C"), ssm) or "")
-                    ec = str(get_cell_val(cmap.get("D"), ssm) or "ST")
-                    q = get_cell_float(cmap.get("G"), ssm) or 1
-                    p = get_cell_float(cmap.get("H"), ssm)
-                    bdat = excel_serial_to_date_str(get_cell_val(cmap.get("J"), ssm) or "46174")
-                    if p is not None:
-                        art_rows.append([sh_name, art_grp, art_nr, cfg, oms, ec, int(q), round(p, 4), bdat])
-                elif sh_name == "VPUS":
-                    cfg = str(get_cell_val(cmap.get("B"), ssm) or "")
-                    oms = str(get_cell_val(cmap.get("C"), ssm) or "")
-                    ec = str(get_cell_val(cmap.get("D"), ssm) or "ST")
-                    q = get_cell_float(cmap.get("H"), ssm) or 1
-                    p = get_cell_float(cmap.get("I"), ssm)
-                    bdat = excel_serial_to_date_str(get_cell_val(cmap.get("J"), ssm) or "46174")
-                    if p is not None:
-                        art_rows.append([sh_name, art_grp, art_nr, cfg, oms, ec, int(q), round(p, 4), bdat])
-                else:
-                    cfg = str(get_cell_val(cmap.get("B"), ssm) or "")
-                    oms = str(get_cell_val(cmap.get("C"), ssm) or "")
-                    ec = str(get_cell_val(cmap.get("D"), ssm) or "ST")
-                    q = get_cell_float(cmap.get("E"), ssm) or 1
-                    p = get_cell_float(cmap.get("F"), ssm) or get_cell_float(cmap.get("E"), ssm)
-                    bdat = excel_serial_to_date_str(get_cell_val(cmap.get("G"), ssm) or get_cell_val(cmap.get("H"), ssm) or "46174")
-                    if p is not None:
-                        art_rows.append([sh_name, art_grp, art_nr, cfg, oms, ec, int(q), round(p, 4), bdat])
 
-    out_xlsx = os.path.join(out_dir, f"Navision_Prijzen_en_RGK_{dvars['datum_code']}.xlsx")
+                # Verzamel tot 4 staffels: [stuk, vol_pak, staffel_1, staffel_2]
+                s0 = ("", "")  # Stukprijs
+                s1 = ("", "")  # Vol pak/doos/pallet
+                s2 = ("", "")  # Staffel 1
+                s3 = ("", "")  # Staffel 2
+
+                if sh_name == "RP":
+                    q_pak = get_cell_float(cmap.get("G"), ssm)
+                    p_pak = get_cell_float(cmap.get("H"), ssm)
+                    if q_pak is not None and p_pak is not None:
+                        s0 = (1, round(p_pak * 1.05, 6))
+                        s1 = (int(q_pak), round(p_pak, 6))
+                elif sh_name in ("DS 2D", "PREST 3D", "VPZ", "VPI", "VPUB"):
+                    q_pak = get_cell_float(cmap.get("E"), ssm)
+                    p_pak = get_cell_float(cmap.get("F"), ssm)
+                    if q_pak is not None and p_pak is not None:
+                        if int(q_pak) > 1:
+                            s0 = (1, round(p_pak * 1.05, 6))
+                        s1 = (int(q_pak), round(p_pak, 6))
+                elif sh_name in ("SP", "SKP", "VPB", "RP SCHETS", "RP PRES", "PK", "PK DS", "SLOTEN"):
+                    q = get_cell_float(cmap.get("E"), ssm)
+                    p = get_cell_float(cmap.get("F"), ssm)
+                    if q is not None and p is not None:
+                        s0 = (int(q), round(p, 6))
+                elif sh_name == "VPUS":
+                    q = get_cell_float(cmap.get("H"), ssm)
+                    p = get_cell_float(cmap.get("I"), ssm)
+                    if q is not None and p is not None:
+                        s0 = (int(q), round(p, 6))
+                elif sh_name in ("TOEBEH", "VP + VOET", "BPH"):
+                    p0q, p0p = get_cell_float(cmap.get("E"), ssm), get_cell_float(cmap.get("F"), ssm)
+                    p1q, p1p = get_cell_float(cmap.get("G"), ssm), get_cell_float(cmap.get("H"), ssm)
+                    p2q, p2p = get_cell_float(cmap.get("I"), ssm), get_cell_float(cmap.get("J"), ssm)
+                    if p0q is not None and p0p is not None:
+                        s0 = (int(p0q), round(p0p, 6))
+                    if p1q is not None and p1p is not None:
+                        s1 = (int(p1q), round(p1p, 6))
+                    if p2q is not None and p2p is not None:
+                        s2 = (int(p2q), round(p2p, 6))
+                elif sh_name in ("VDM GP", "VLP GP"):
+                    per_pal = get_cell_float(cmap.get("F"), ssm)
+                    p1 = get_cell_float(cmap.get("G"), ssm)
+                    p3 = get_cell_float(cmap.get("H"), ssm)
+                    p5 = get_cell_float(cmap.get("I"), ssm)
+                    if per_pal is not None and p1 is not None:
+                        s0 = (1, round(p1 * 1.05, 6))
+                        s1 = (int(per_pal), round(p1, 6))
+                        if p3 is not None:
+                            s2 = (int(per_pal * 3), round(p3, 6))
+                        if p5 is not None:
+                            s3 = (int(per_pal * 5), round(p5, 6))
+                elif sh_name == "MEHA GP":
+                    per_pal = get_cell_float(cmap.get("E"), ssm)
+                    p0 = get_cell_float(cmap.get("F"), ssm)
+                    p1 = get_cell_float(cmap.get("G"), ssm)
+                    p2 = get_cell_float(cmap.get("H"), ssm)
+                    if p0 is not None:
+                        s0 = (1, round(p0, 6))
+                    if per_pal is not None and p1 is not None:
+                        s1 = (int(per_pal), round(p1, 6))
+                        if p2 is not None:
+                            s2 = (int(per_pal * 2), round(p2, 6))
+                elif sh_name == "VDM BAND":
+                    q0, p0 = get_cell_float(cmap.get("E"), ssm), get_cell_float(cmap.get("F"), ssm)
+                    q1, p1 = get_cell_float(cmap.get("G"), ssm), get_cell_float(cmap.get("H"), ssm)
+                    if q0 is not None and p0 is not None:
+                        s0 = (int(q0), round(p0, 6))
+                    if q1 is not None and p1 is not None:
+                        s1 = (int(q1), round(p1, 6))
+                elif sh_name in ("EP", "DP"):
+                    p = get_cell_float(cmap.get("E"), ssm)
+                    if p is None:
+                        p = get_cell_float(cmap.get("G"), ssm)
+                    if p is not None:
+                        s0 = (1, round(p, 6))
+                elif sh_name in ("EPDS", "DPDS"):
+                    p = get_cell_float(cmap.get("E"), ssm)
+                    if p is not None:
+                        s0 = (1, round(p, 6))
+                elif sh_name == "PP SETS":
+                    q = get_cell_float(cmap.get("F"), ssm)
+                    p = get_cell_float(cmap.get("G"), ssm)
+                    if q is not None and p is not None:
+                        s0 = (int(q), round(p, 6))
+                else:
+                    q = get_cell_float(cmap.get("E"), ssm) or 1
+                    p = get_cell_float(cmap.get("F"), ssm)
+                    if p is not None:
+                        s0 = (int(q), round(p, 6))
+
+                tiers = [t for t in (s0, s1, s2, s3) if t[0] != "" and t[1] != ""]
+                if not tiers:
+                    continue
+
+                d365_cfg = map_d365fo_config(cfg_raw, sh_name, art_nr)
+                staffel_rows.append([
+                    art_nr,
+                    d365_cfg,
+                    oms,
+                    s0[0], s0[1],
+                    s1[0], s1[1],
+                    s2[0], s2[1],
+                    s3[0], s3[1],
+                ])
+
+                seen_tier = set()
+                for q_val, p_val in tiers:
+                    tk = (art_nr, d365_cfg, q_val, p_val)
+                    if tk in seen_tier:
+                        continue
+                    seen_tier.add(tk)
+                    d365_import_entries.append((art_nr, d365_cfg, q_val, p_val, oms))
+
+    # Sorteer de uitgeklapte F&O importlijst netjes op Art nr, Configuratie, Hoev vanaf (zoals Nicks Blad3)
+    d365_import_entries.sort(key=lambda x: (x[0], x[1], x[2]))
+    d365_import_rows = [[
+        "Art nr",
+        "Configuratie",
+        "Hoev vanaf",
+        "Bruto prijs",
+        "Omschrijving",
+        "Ingangsdatum",
+    ]]
+    for art_nr, d365_cfg, q_val, p_val, oms in d365_import_entries:
+        d365_import_rows.append([art_nr, d365_cfg, q_val, p_val, oms, bdat_eu])
+
+    out_xlsx = os.path.join(out_dir, f"Dynamics_FO_Importlijst_prijzen_{dvars['datum_code']}.xlsx")
     build_clean_xlsx_from_rows(
         [
-            ("1_Navision_RGK_Klantkorting", rgk_rows),
-            ("2_Navision_Artikelprijzen", art_rows),
+            ("1_D365FO_Importlijst", d365_import_rows),
+            ("2_Brutoprijzen_Staffels", staffel_rows),
+            ("3_D365FO_Klantkortingen", disc_rows),
         ],
         out_xlsx,
     )
     return out_xlsx
+
+
+# Backwards-compatible alias
+generate_navision_export = generate_dynamics_fo_export
 
 
 def audit_workbook_security(xlsx_path):
@@ -1822,26 +2145,49 @@ def audit_workbook_security(xlsx_path):
 def check_and_apply_updates():
     """
     Haalt via puur Python (zonder dat Git op Nicks HP EliteBook nodig is)
-    de nieuwste versie van vdm_engine.py en app.py op van GitHub.
+    de nieuwste versie van de Studio-modules op van GitHub met strikte SSL-verificatie.
     Raakt NOOIT klantdata (confidential/) aan!
+    Wordt automatisch overgeslagen in een lokale Git-ontwikkelmap (.git aanwezig)
+    of wanneer VDM_NO_UPDATE=1 staat, zodat lokale wijzigingen nooit overschreven worden.
     """
+    if os.environ.get("VDM_NO_UPDATE") == "1" or os.path.isdir(os.path.join(BASE_DIR, ".git")):
+        return {
+            "ok": True,
+            "updated": [],
+            "message": f"Lokale ontwikkelmap (.git) gedetecteerd — auto-update overgeslagen (v{APP_VERSION}).",
+        }
     updated_files = []
-    ssl_ctx = ssl._create_unverified_context()
-    for filename in ("vdm_engine.py", "app.py"):
-        url = f"{GITHUB_RAW_BASE_URL.rstrip('/')}/{filename}"
+    ssl_ctx = ssl.create_default_context()
+    sync_targets = (
+        ("vdm_engine.py", b"VDM Prijslijst Studio"),
+        ("app.py", b"VDM Prijslijst Studio"),
+        ("pakbon_engine.py", b"VDM Prijslijst Studio"),
+        ("weekplan_engine.py", b"VDM Prijslijst Studio"),
+        ("static/weekplan.css", b"VDM Weekplanning"),
+        ("static/weekplan.js", b"VDM Weekplanning"),
+    )
+    for rel_path, marker in sync_targets:
+        url = f"{GITHUB_RAW_BASE_URL.rstrip('/')}/{rel_path}"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "VDM-Studio-Updater"})
-            with urllib.request.urlopen(req, timeout=2.0, context=ssl_ctx) as resp:
+            with urllib.request.urlopen(req, timeout=2.5, context=ssl_ctx) as resp:
                 if resp.status == 200:
                     new_bytes = resp.read()
-                    if b"VDM Prijslijst Studio" in new_bytes:
-                        local_path = os.path.join(BASE_DIR, filename)
-                        with open(local_path, "rb") as f:
-                            old_bytes = f.read()
+                    if marker in new_bytes:
+                        local_path = os.path.join(BASE_DIR, *rel_path.split("/"))
+                        os.makedirs(os.path.dirname(local_path), exist_ok=True)
+                        old_bytes = b""
+                        if os.path.isfile(local_path):
+                            with open(local_path, "rb") as f:
+                                old_bytes = f.read()
                         if new_bytes != old_bytes:
                             with open(local_path, "wb") as f:
                                 f.write(new_bytes)
-                            updated_files.append(filename)
+                            updated_files.append(rel_path)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                continue  # Nieuw bestand staat eventueel nog niet op remote
+            return {"ok": False, "updated": updated_files, "message": f"Update-server gaf HTTP {e.code}."}
         except Exception as e:
             return {"ok": False, "updated": [], "message": f"Update-server nog niet bereikbaar of offline ({e})."}
 
