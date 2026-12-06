@@ -4925,10 +4925,13 @@ def main():
         res = check_and_apply_updates()
         if res.get("ok") and res.get("updated"):
             upd_str = ",".join(res["updated"])
+            print(f"  [Auto-update] Bijgewerkt: {upd_str} — herstarten...")
             if is_port_in_use(PORT):
                 _request_running_server_shutdown(PORT)
             # Herstart het proces direct met de nieuw binnengehaalde code
             _restart_self([f"--updated={upd_str}"])
+        elif not res.get("ok"):
+            print(f"  [Auto-update] Waarschuwing: {res.get('message', 'onbekende fout')}")
 
     if not os.path.exists(MASTER_EXCEL_PATH) and os.path.exists(VOORWAARDEN_PATH):
         customers = parse_voorwaarden_excel(VOORWAARDEN_PATH)
