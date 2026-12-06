@@ -22,7 +22,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 # Zodra je de GitHub repo aanmaakt, vul je hier de raw base URL in voor 1-klik updates bij Nick:
 GITHUB_RAW_BASE_URL = os.environ.get(
     "VDM_UPDATE_URL",
@@ -1524,10 +1524,9 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
                 if r_idx in rmap:
                     _, cmap = rmap[r_idx]
                     spec_p = get_cell_float(cmap.get(src_col), ssm)
-                    if spec_p is not None:
-                        for target_col in ("F", "G", "H"):
-                            if target_col in cmap:
-                                set_cell_number(cmap[target_col], spec_p)
+                    if spec_p is not None and "H" in cmap:
+                        # Enkel kolom H (=/> 2 pallets) krijgt de speciale prijs; F (< 1 palet) en G (=1 palet) blijven standaard
+                        set_cell_number(cmap["H"], spec_p)
         sheet_data = sh_root.find(f"{{{NS_MAIN}}}sheetData")
         for r_idx in list(rmap.keys()):
             if r_idx > 43:
