@@ -1569,11 +1569,210 @@ HTML_UI = r"""<!DOCTYPE html>
     box-shadow: var(--elevation-1);
     padding: 16px 20px;
     display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  .pakbon-export-top {
+    display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 14px;
     flex-wrap: wrap;
-    margin-bottom: 16px;
+  }
+  .pakbon-role-picker-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+  }
+  .pakbon-role-picker-lbl {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-secondary);
+    margin-right: 2px;
+  }
+  .pdf-role-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
+    border: 1.5px solid var(--border-subtle);
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    user-select: none;
+    transition: all var(--duration-fast) var(--ease-out-snappy);
+  }
+  .pdf-role-chip:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+  .pdf-role-chip .chip-box {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    border: 1.5px solid var(--border-strong);
+    background: var(--bg-canvas);
+    display: inline-grid;
+    place-items: center;
+    color: transparent;
+    transition: all var(--duration-fast);
+  }
+  .pdf-role-chip .chip-box svg {
+    width: 11px;
+    height: 11px;
+    stroke-width: 3;
+  }
+  .pdf-role-chip.is-checked {
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    box-shadow: var(--elevation-1);
+  }
+  .pdf-role-chip.role-picker.is-checked {
+    border-color: #166534;
+    background: var(--status-success-soft);
+  }
+  .pdf-role-chip.role-picker.is-checked .chip-box {
+    background: #166534;
+    border-color: #166534;
+    color: #ffffff;
+  }
+  .pdf-role-chip.role-chauf.is-checked {
+    border-color: var(--accent-primary);
+    background: var(--accent-primary-soft);
+  }
+  .pdf-role-chip.role-chauf.is-checked .chip-box {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    color: #ffffff;
+  }
+  .pdf-role-chip.role-nick.is-checked {
+    border-color: #475569;
+    background: var(--bg-canvas);
+  }
+  .pdf-role-chip.role-nick.is-checked .chip-box {
+    background: #334155;
+    border-color: #334155;
+    color: #ffffff;
+  }
+  .pdf-role-all-btn {
+    background: transparent;
+    border: 1px dashed var(--border-strong);
+    color: var(--accent-primary);
+    border-radius: 7px;
+    height: 28px;
+    padding: 0 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .pdf-role-all-btn:hover {
+    background: var(--accent-primary-soft);
+    border-color: var(--accent-primary);
+  }
+  .pakbon-note-bar {
+    border-top: 1px solid var(--border-hairline);
+    padding-top: 12px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .pakbon-note-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-primary);
+    height: 36px;
+    white-space: nowrap;
+  }
+  .pakbon-note-input-wrap {
+    flex: 1 1 320px;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .pakbon-note-input {
+    width: 100%;
+    min-height: 36px;
+    max-height: 120px;
+    padding: 7px 12px;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--text-primary);
+    background: var(--bg-canvas);
+    border: 1.5px solid var(--border-subtle);
+    border-radius: 8px;
+    resize: vertical;
+    transition: border-color var(--duration-fast), box-shadow var(--duration-fast);
+  }
+  .pakbon-note-input:focus {
+    outline: none;
+    border-color: #d97706;
+    box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.16);
+  }
+  .pakbon-note-input.has-value {
+    background: var(--status-warning-soft);
+    border-color: #f59e0b;
+  }
+  .pakbon-note-status {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--status-warning);
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    white-space: nowrap;
+  }
+  .pakbon-notice-callout {
+    background: #fffbeb;
+    border: 1px solid #f59e0b;
+    border-left: 5px solid #d97706;
+    border-radius: 10px;
+    padding: 11px 15px;
+    margin-bottom: 12px;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    box-shadow: 0 1px 3px rgba(217, 119, 6, 0.08);
+  }
+  :root[data-theme="dark"] .pakbon-notice-callout {
+    background: rgba(251, 191, 36, 0.14);
+    border-color: rgba(245, 158, 11, 0.45);
+    border-left-color: #f59e0b;
+  }
+  .pakbon-notice-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: #b45309;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 3px 9px;
+    border-radius: 5px;
+    flex-shrink: 0;
+    margin-top: 1px;
+  }
+  .pakbon-notice-text {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-primary);
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-word;
   }
   .role-tabs {
     display: inline-flex;
@@ -2236,22 +2435,58 @@ HTML_UI = r"""<!DOCTYPE html>
       </div>
 
       <div class="pakbon-export-bar">
-        <div>
-          <div style="font-family:var(--font-display); font-size:14.5px; font-weight:700; color:var(--text-primary);">Direct Printen &amp; Exporteren (Picker + Chauffeur + Nick)</div>
-          <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">
-            PDF start elke rol automatisch op een nieuw A4-blad (liggend). Excel bevat 3 foutloze tabbladen met RAL-kleuren &amp; witregels.
+        <div class="pakbon-export-top">
+          <div>
+            <div style="font-family:var(--font-display); font-size:14.5px; font-weight:700; color:var(--text-primary);">Direct Printen &amp; Exporteren — Kies voor wie je afdrukt</div>
+            <div class="pakbon-role-picker-row" role="group" aria-label="Kies welke PDF-lijsten worden aangemaakt">
+              <span class="pakbon-role-picker-lbl">Opnemen in PDF:</span>
+              <button type="button" class="pdf-role-chip role-picker is-checked" id="pk-pdf-role-picker" onclick="togglePakbonPdfRole('picker')" aria-pressed="true">
+                <span class="chip-box"><svg class="ico"><use href="#ico-check"/></svg></span>
+                <svg class="ico"><use href="#ico-box"/></svg>
+                <span>Picker</span>
+              </button>
+              <button type="button" class="pdf-role-chip role-chauf is-checked" id="pk-pdf-role-chauffeur" onclick="togglePakbonPdfRole('chauffeur')" aria-pressed="true">
+                <span class="chip-box"><svg class="ico"><use href="#ico-check"/></svg></span>
+                <svg class="ico"><use href="#ico-truck"/></svg>
+                <span>Chauffeur</span>
+              </button>
+              <button type="button" class="pdf-role-chip role-nick is-checked" id="pk-pdf-role-nick" onclick="togglePakbonPdfRole('nick')" aria-pressed="true">
+                <span class="chip-box"><svg class="ico"><use href="#ico-check"/></svg></span>
+                <svg class="ico"><use href="#ico-edit"/></svg>
+                <span>Master (Nick)</span>
+              </button>
+              <button type="button" class="pdf-role-all-btn" id="btn-pk-roles-all" onclick="selectAllPakbonPdfRoles()" style="display:none;">
+                Alle 3 aanvinken
+              </button>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <button type="button" class="btn-primary" id="btn-pk-pdf" onclick="exportPakbonPdf()">
+              <svg class="ico"><use href="#ico-printer"/></svg> Printklare PDF (Alle 3)
+            </button>
+            <button type="button" class="btn-blue" id="btn-pk-xlsx" onclick="exportPakbonXlsx()">
+              <svg class="ico"><use href="#ico-table"/></svg> Excel Export (3 Tabs)
+            </button>
+            <button type="button" class="btn-secondary" onclick="openPakbonFolder()">
+              <svg class="ico"><use href="#ico-folder"/></svg> Output Map
+            </button>
           </div>
         </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-          <button type="button" class="btn-primary" id="btn-pk-pdf" onclick="exportPakbonPdf()">
-            <svg class="ico"><use href="#ico-printer"/></svg> Printklare PDF (Alle 3)
-          </button>
-          <button type="button" class="btn-blue" id="btn-pk-xlsx" onclick="exportPakbonXlsx()">
-            <svg class="ico"><use href="#ico-table"/></svg> Excel Export (3 Tabs)
-          </button>
-          <button type="button" class="btn-secondary" onclick="openPakbonFolder()">
-            <svg class="ico"><use href="#ico-folder"/></svg> Output Map
-          </button>
+
+        <div class="pakbon-note-bar">
+          <label for="pk-opmerking" class="pakbon-note-label">
+            <svg class="ico" style="color:var(--status-warning);"><use href="#ico-pin"/></svg>
+            <span>Opmerking / Notitie:</span>
+          </label>
+          <div class="pakbon-note-input-wrap">
+            <textarea id="pk-opmerking" class="pakbon-note-input" rows="1"
+                      placeholder="Bv. 10/12 of 11/12 afhalen, leveren vóór 11u, heftruck nodig... (komt mooi in een opvallende notice bovenaan de lijst)"
+                      oninput="onPakbonOpmerkingInput(this)"></textarea>
+            <button type="button" class="btn-secondary btn-sm" id="btn-pk-note-clear" onclick="clearPakbonOpmerking()" style="display:none; height:36px;" title="Wis opmerking">
+              <svg class="ico"><use href="#ico-x"/></svg> Wissen
+            </button>
+          </div>
+          <span class="pakbon-note-status" id="pk-note-status" style="display:none;"></span>
         </div>
       </div>
 
@@ -2281,6 +2516,11 @@ HTML_UI = r"""<!DOCTYPE html>
       <div id="pk-role-hint" class="role-hint-bar hint-nick">
         <svg class="ico" style="margin-top:2px;"><use href="#ico-info"/></svg>
         <div><strong>Werkwijze Nick:</strong> Alle positieve regels staan standaard <strong>geel (Gelakt)</strong>. Klik op een statusknop om een regel op <strong>NIET GELAKT (rood)</strong> te zetten — die verdwijnt dan meteen uit zowel de Picker- als Chauffeurslijst. Negatieve aantallen zijn automatisch <strong>RETOUR (paars)</strong>.</div>
+      </div>
+
+      <div id="pk-notice-preview" class="pakbon-notice-callout" style="display:none;" role="status">
+        <span class="pakbon-notice-badge"><svg class="ico"><use href="#ico-alert"/></svg> OPMERKING</span>
+        <div class="pakbon-notice-text" id="pk-notice-preview-text"></div>
       </div>
 
       <div class="table-card">
@@ -3510,6 +3750,10 @@ async function shutdownStudio() {
 // =========================================================================
 let PAKBON_DATA = null;
 let PAKBON_SUBTAB = 'nick';
+const PAKBON_ROLE_ORDER = ['picker', 'chauffeur', 'nick'];
+const PAKBON_ROLE_SHORT = { picker: 'Picker', chauffeur: 'Chauffeur', nick: 'Master' };
+let PAKBON_PDF_ROLES = ['picker', 'chauffeur', 'nick'];
+let PAKBON_NOTE_TIMER = null;
 
 function switchModule(mod, skipHash) {
   const valid = ['home', 'prijslijsten', 'pakbon', 'weekplanning'];
@@ -3771,8 +4015,136 @@ function applyPakbonPayload(data) {
   document.getElementById('pk-cnt-picker').textContent = st.picker_regels;
   document.getElementById('pk-cnt-chauf').textContent = st.chauffeur_regels;
 
+  const noteEl = document.getElementById('pk-opmerking');
+  if (noteEl && document.activeElement !== noteEl) {
+    noteEl.value = (data.state && data.state.opmerking) ? data.state.opmerking : '';
+    autoResizePakbonNote(noteEl);
+  }
+  syncPakbonNoticePreview();
+  updatePakbonPdfRoleUi();
+
   renderPakbonTable();
   updateHubSummary();
+}
+
+function getOrderedPakbonPdfRoles() {
+  return PAKBON_ROLE_ORDER.filter(r => PAKBON_PDF_ROLES.includes(r));
+}
+
+function formatPakbonPdfBtnLabel(roles) {
+  if (!roles || roles.length === 0) return 'Kies minstens 1 PDF-lijst';
+  if (roles.length === 3) return 'Printklare PDF (Alle 3)';
+  if (roles.length === 1) return `Printklare PDF (Enkel ${PAKBON_ROLE_SHORT[roles[0]]})`;
+  return `Printklare PDF (${roles.map(r => PAKBON_ROLE_SHORT[r]).join(' + ')})`;
+}
+
+function updatePakbonPdfRoleUi() {
+  const ordered = getOrderedPakbonPdfRoles();
+  for (const role of PAKBON_ROLE_ORDER) {
+    const chip = document.getElementById(`pk-pdf-role-${role}`);
+    if (!chip) continue;
+    const checked = ordered.includes(role);
+    chip.classList.toggle('is-checked', checked);
+    chip.setAttribute('aria-pressed', checked ? 'true' : 'false');
+  }
+  const allBtn = document.getElementById('btn-pk-roles-all');
+  if (allBtn) allBtn.style.display = ordered.length < 3 ? 'inline-flex' : 'none';
+
+  const pdfBtn = document.getElementById('btn-pk-pdf');
+  if (pdfBtn) {
+    pdfBtn.disabled = ordered.length === 0;
+    pdfBtn.innerHTML = `${icoSvg('printer')} ${escapeHtml(formatPakbonPdfBtnLabel(ordered))}`;
+  }
+}
+
+function togglePakbonPdfRole(role) {
+  if (PAKBON_PDF_ROLES.includes(role)) {
+    PAKBON_PDF_ROLES = PAKBON_PDF_ROLES.filter(r => r !== role);
+  } else {
+    PAKBON_PDF_ROLES.push(role);
+  }
+  PAKBON_PDF_ROLES = getOrderedPakbonPdfRoles();
+  updatePakbonPdfRoleUi();
+}
+
+function selectAllPakbonPdfRoles() {
+  PAKBON_PDF_ROLES = [...PAKBON_ROLE_ORDER];
+  updatePakbonPdfRoleUi();
+}
+
+function autoResizePakbonNote(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = Math.min(120, Math.max(36, el.scrollHeight)) + 'px';
+}
+
+function syncPakbonNoticePreview() {
+  const noteEl = document.getElementById('pk-opmerking');
+  const val = noteEl ? noteEl.value.trim() : '';
+  if (noteEl) noteEl.classList.toggle('has-value', val.length > 0);
+
+  const clearBtn = document.getElementById('btn-pk-note-clear');
+  if (clearBtn) clearBtn.style.display = val.length > 0 ? 'inline-flex' : 'none';
+
+  const statusEl = document.getElementById('pk-note-status');
+  if (statusEl) {
+    if (val.length > 0) {
+      statusEl.style.display = 'inline-flex';
+      statusEl.textContent = '✓ Komt in notice op afdruk';
+    } else {
+      statusEl.style.display = 'none';
+      statusEl.textContent = '';
+    }
+  }
+
+  const box = document.getElementById('pk-notice-preview');
+  const txt = document.getElementById('pk-notice-preview-text');
+  if (box && txt) {
+    if (val.length > 0) {
+      txt.textContent = val;
+      box.style.display = 'flex';
+    } else {
+      txt.textContent = '';
+      box.style.display = 'none';
+    }
+  }
+}
+
+async function savePakbonOpmerkingNow(rawVal) {
+  if (!PAKBON_DATA || !PAKBON_DATA.loaded) return;
+  const clean = (rawVal || '').trim();
+  if (PAKBON_DATA.state) PAKBON_DATA.state.opmerking = clean;
+  try {
+    await fetch('/api/pakbon/set_opmerking', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ opmerking: clean })
+    });
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+function onPakbonOpmerkingInput(el) {
+  autoResizePakbonNote(el);
+  syncPakbonNoticePreview();
+  if (PAKBON_DATA && PAKBON_DATA.state) {
+    PAKBON_DATA.state.opmerking = (el.value || '').trim();
+  }
+  if (PAKBON_NOTE_TIMER) clearTimeout(PAKBON_NOTE_TIMER);
+  PAKBON_NOTE_TIMER = setTimeout(() => {
+    savePakbonOpmerkingNow(el.value);
+  }, 350);
+}
+
+function clearPakbonOpmerking() {
+  const noteEl = document.getElementById('pk-opmerking');
+  if (!noteEl) return;
+  noteEl.value = '';
+  autoResizePakbonNote(noteEl);
+  syncPakbonNoticePreview();
+  if (PAKBON_NOTE_TIMER) clearTimeout(PAKBON_NOTE_TIMER);
+  savePakbonOpmerkingNow('');
 }
 
 function setPakbonSubTab(tab) {
@@ -3972,6 +4344,12 @@ function uploadPakbonFile(file) {
     const out = await res.json();
     if (out.ok) {
       PAKBON_SUBTAB = 'nick';
+      PAKBON_PDF_ROLES = [...PAKBON_ROLE_ORDER];
+      const noteEl = document.getElementById('pk-opmerking');
+      if (noteEl) {
+        noteEl.value = '';
+        autoResizePakbonNote(noteEl);
+      }
       setPakbonSubTab('nick');
       applyPakbonPayload(out);
       showToast(`✅ ${out.stats.totaal_regels} orderregels ingeladen (${out.state.klant_label})!`);
@@ -4004,6 +4382,18 @@ async function resetAllGelakt() {
 }
 
 async function exportPakbonPdf() {
+  const roles = getOrderedPakbonPdfRoles();
+  if (!roles.length) {
+    showToast('⚠️ Vink minstens één lijst aan (Picker, Chauffeur of Master).');
+    return;
+  }
+  if (PAKBON_NOTE_TIMER) {
+    clearTimeout(PAKBON_NOTE_TIMER);
+    PAKBON_NOTE_TIMER = null;
+  }
+  const noteEl = document.getElementById('pk-opmerking');
+  const opmerking = noteEl ? noteEl.value.trim() : '';
+
   const btn = document.getElementById('btn-pk-pdf');
   btn.disabled = true;
   btn.innerHTML = `${icoSvg('refresh')} PDF maken...`;
@@ -4011,29 +4401,42 @@ async function exportPakbonPdf() {
     const res = await fetch('/api/pakbon/export_pdf', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roles: ['picker', 'chauffeur', 'nick'] })
+      body: JSON.stringify({ roles: roles, opmerking: opmerking })
     });
     const out = await res.json();
     if (out.ok) {
+      if (PAKBON_DATA && PAKBON_DATA.state) PAKBON_DATA.state.opmerking = opmerking;
       window.open(out.url, '_blank');
-      showToast(`Printklare PDF (Alle 3) geopend & opgeslagen: ${out.filename}`);
+      const label = roles.length === 3 ? 'Alle 3' : roles.map(r => PAKBON_ROLE_SHORT[r]).join(' + ');
+      showToast(`Printklare PDF (${label}) geopend & opgeslagen: ${out.filename}`);
     } else {
       showToast('Fout bij PDF: ' + (out.error || 'Onbekende fout'));
     }
   } finally {
-    btn.disabled = false;
-    btn.innerHTML = `${icoSvg('printer')} Printklare PDF (Alle 3)`;
+    updatePakbonPdfRoleUi();
   }
 }
 
 async function exportPakbonXlsx() {
+  if (PAKBON_NOTE_TIMER) {
+    clearTimeout(PAKBON_NOTE_TIMER);
+    PAKBON_NOTE_TIMER = null;
+  }
+  const noteEl = document.getElementById('pk-opmerking');
+  const opmerking = noteEl ? noteEl.value.trim() : '';
+
   const btn = document.getElementById('btn-pk-xlsx');
   btn.disabled = true;
   btn.innerHTML = `${icoSvg('refresh')} Excel maken...`;
   try {
-    const res = await fetch('/api/pakbon/export_xlsx', { method: 'POST' });
+    const res = await fetch('/api/pakbon/export_xlsx', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ opmerking: opmerking })
+    });
     const out = await res.json();
     if (out.ok) {
+      if (PAKBON_DATA && PAKBON_DATA.state) PAKBON_DATA.state.opmerking = opmerking;
       const a = document.createElement('a');
       a.href = out.url;
       a.download = out.filename;
@@ -4603,15 +5006,30 @@ class StudioHandler(BaseHTTPRequestHandler):
                 "stats": views["stats"],
             })
 
+        elif parsed.path == "/api/pakbon/set_opmerking":
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+            st = pakbon_engine.load_pakbon_state()
+            if not st:
+                self._send_json({"ok": False, "error": "Geen orderlijst geladen"}, 404)
+                return
+            st["opmerking"] = str(payload.get("opmerking") or "").strip()
+            pakbon_engine.save_pakbon_state(st)
+            self._send_json({"ok": True, "opmerking": st["opmerking"]})
+
         elif parsed.path == "/api/pakbon/export_pdf":
             length = int(self.headers.get("Content-Length", "0"))
             payload = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
-            roles = payload.get("roles") or ["picker", "chauffeur", "nick"]
             st = pakbon_engine.load_pakbon_state()
             if not st:
                 self._send_json({"ok": False, "error": "Geen orderlijst geladen"}, 404)
                 return
             try:
+                raw_roles = payload.get("roles") if "roles" in payload else ["picker", "chauffeur", "nick"]
+                roles = pakbon_engine.normalize_pakbon_roles(raw_roles)
+                if "opmerking" in payload:
+                    st["opmerking"] = str(payload.get("opmerking") or "").strip()
+                    pakbon_engine.save_pakbon_state(st)
                 pdf_path = pakbon_engine.generate_pakbon_pdf(st, roles=roles)
                 fname = os.path.basename(pdf_path)
                 self._send_json({
@@ -4619,15 +5037,22 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "filename": fname,
                     "url": f"/api/pakbon/download/{fname}",
                 })
+            except ValueError as e:
+                self._send_json({"ok": False, "error": str(e)}, 400)
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 500)
 
         elif parsed.path == "/api/pakbon/export_xlsx":
+            length = int(self.headers.get("Content-Length", "0"))
+            payload = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
             st = pakbon_engine.load_pakbon_state()
             if not st:
                 self._send_json({"ok": False, "error": "Geen orderlijst geladen"}, 404)
                 return
             try:
+                if "opmerking" in payload:
+                    st["opmerking"] = str(payload.get("opmerking") or "").strip()
+                    pakbon_engine.save_pakbon_state(st)
                 xlsx_path = pakbon_engine.generate_pakbon_xlsx(st)
                 fname = os.path.basename(xlsx_path)
                 self._send_json({

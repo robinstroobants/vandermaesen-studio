@@ -23,7 +23,7 @@ import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 # Zodra je de GitHub repo aanmaakt, vul je hier de raw base URL in voor 1-klik updates bij Nick:
 GITHUB_RAW_BASE_URL = os.environ.get(
     "VDM_UPDATE_URL",

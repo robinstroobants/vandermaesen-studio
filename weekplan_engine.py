@@ -1653,6 +1653,7 @@ def send_customer_to_pakbon(state, item_id):
             "Leveringsnaam", "Kleur", "Tekst", "Aantal", "Klaar gezet",
             "Geladen", "Productie", "Verkooporder", "Klantverwijzing", "Bestelopdracht van klant",
         ],
+        "opmerking": str(target.get("note") or "").strip(),
         "rows": rows,
     }
     pakbon_engine.save_pakbon_state(pk_state)

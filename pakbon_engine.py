@@ -455,6 +455,7 @@ def parse_fo_orderregels_xlsx(xlsx_path):
         "klant_label": klant_label,
         "klanten": klanten,
         "headers": headers,
+        "opmerking": "",
         "rows": parsed_rows,
     }
 
@@ -540,6 +541,40 @@ def _safe_filename_slug(text):
     return slug[:40] or "Orders"
 
 
+VALID_PAKBON_ROLES = ("picker", "chauffeur", "nick")
+ROLE_FILENAME_LABELS = {
+    "picker": "Picker",
+    "chauffeur": "Chauffeur",
+    "nick": "Master",
+}
+
+
+def normalize_pakbon_roles(roles):
+    """
+    Valideert en normaliseert een lijst met rol-sleutels in vaste volgorde
+    ('picker', 'chauffeur', 'nick'). Accepteert ook alias 'master' voor 'nick'.
+    """
+    if roles is None:
+        return list(VALID_PAKBON_ROLES)
+    requested = set()
+    for r in roles:
+        key = str(r or "").strip().lower()
+        if key == "master":
+            key = "nick"
+        if key in VALID_PAKBON_ROLES:
+            requested.add(key)
+    ordered = [r for r in VALID_PAKBON_ROLES if r in requested]
+    if not ordered:
+        raise ValueError("Selecteer minstens één lijst om af te drukken (Picker, Chauffeur of Master).")
+    return ordered
+
+
+def _format_role_filename_tag(roles):
+    if len(roles) == 3:
+        return "Alle3"
+    return "_".join(ROLE_FILENAME_LABELS.get(r, r.capitalize()) for r in roles)
+
+
 # ==============================================================================
 # BULLETPROOF 3-TAB XLSX GENERATOR (STRIKT OOXML-CONFORM, 0 HERSTELMELDINGEN)
 # ==============================================================================
@@ -560,12 +595,13 @@ class _XlsxStyleRegistry:
         ]
         self._fill_map = {("none", None): 0, ("gray125", None): 1}
 
-        # Borders: 0 = geen rand, 1 = dunne grijze gridrand, 2 = header onderlijn, 3 = checkbox-kader
+        # Borders: 0 = geen rand, 1 = dunne grijze gridrand, 2 = header onderlijn, 3 = checkbox-kader, 4 = notice-kader
         self.borders = [
             "none",
             "thin_grid",
             "header",
             "box_dark",
+            "notice_amber",
         ]
 
         # cellXfs: index 0 = verplichte standaardstijl (Normal)
@@ -670,6 +706,14 @@ class _XlsxStyleRegistry:
                 '<right style="thin"><color rgb="FF64748B"/></right>'
                 '<top style="thin"><color rgb="FF64748B"/></top>'
                 '<bottom style="thin"><color rgb="FF64748B"/></bottom>'
+                '<diagonal/></border>'
+            ),
+            (
+                '<border>'
+                '<left style="medium"><color rgb="FFD97706"/></left>'
+                '<right style="thin"><color rgb="FFF59E0B"/></right>'
+                '<top style="thin"><color rgb="FFF59E0B"/></top>'
+                '<bottom style="medium"><color rgb="FFD97706"/></bottom>'
                 '<diagonal/></border>'
             ),
         ]
@@ -802,6 +846,8 @@ def generate_pakbon_xlsx(state, out_path=None):
     fl_red_soft = styles.add_fill("FEE2E2")
     fl_green_soft = styles.add_fill("DCFCE7")
     fl_spacer = styles.add_fill("F8FAFC")
+    fl_notice_amber = styles.add_fill("FFFBEB")
+    f_notice = styles.add_font(size=11, bold=True, color="1E293B")
 
     xf_hdr_picker = styles.add_xf(font_id=f_hdr_white, fill_id=fl_vdm_green, border_id=2, horiz="left", wrap=True)
     xf_hdr_chauf = styles.add_xf(font_id=f_hdr_white, fill_id=fl_chauf_blue, border_id=2, horiz="left", wrap=True)
@@ -826,6 +872,9 @@ def generate_pakbon_xlsx(state, out_path=None):
     xf_row_red = styles.add_xf(font_id=f_red_bold, fill_id=fl_red_soft, border_id=1, horiz="left", wrap=True)
     xf_row_red_c = styles.add_xf(font_id=f_red_bold, fill_id=fl_red_soft, border_id=1, horiz="center", wrap=True)
     xf_spacer = styles.add_xf(font_id=f_normal, fill_id=fl_spacer, border_id=0, horiz="left")
+    xf_notice = styles.add_xf(font_id=f_notice, fill_id=fl_notice_amber, border_id=4, horiz="left", vert="center", wrap=True)
+
+    opmerking_clean = _clean_xml_text(state.get("opmerking") or "").strip()
 
     ral_xf_cache = {}
 
@@ -844,7 +893,10 @@ def generate_pakbon_xlsx(state, out_path=None):
         """
         num_cols = len(cols_spec)
         last_col = _idx_to_col(num_cols)
-        total_rows = 1 + len(data_rows)
+        has_notice = bool(opmerking_clean)
+        hdr_row_num = 2 if has_notice else 1
+        data_start_row = hdr_row_num + 1
+        total_rows = hdr_row_num + len(data_rows)
 
         cols_xml = "<cols>" + "".join(
             f'<col min="{i}" max="{i}" width="{w}" customWidth="1"/>'
@@ -852,16 +904,32 @@ def generate_pakbon_xlsx(state, out_path=None):
         ) + "</cols>"
 
         xml_rows = []
-        # Rij 1: koprij
+        merge_xml = ""
+        if has_notice:
+            notice_full = f"OPMERKING:   {opmerking_clean}"
+            total_w = sum(w for _, w in cols_spec)
+            notice_ht = _estimate_row_height([(notice_full, total_w)], min_h=28.0)
+            n_cells = []
+            for c_i in range(1, num_cols + 1):
+                ref = f"{_idx_to_col(c_i)}1"
+                if c_i == 1:
+                    s_idx = sst.add(notice_full)
+                    n_cells.append(f'<c r="{ref}" s="{xf_notice}" t="s"><v>{s_idx}</v></c>')
+                else:
+                    n_cells.append(f'<c r="{ref}" s="{xf_notice}"/>')
+            xml_rows.append(f'<row r="1" ht="{notice_ht}" customHeight="1">{"".join(n_cells)}</row>')
+            merge_xml = f'<mergeCells count="1"><mergeCell ref="A1:{last_col}1"/></mergeCells>'
+
+        # Koprij
         hdr_cells = []
         for c_i, (h_label, _) in enumerate(cols_spec, start=1):
-            ref = f"{_idx_to_col(c_i)}1"
+            ref = f"{_idx_to_col(c_i)}{hdr_row_num}"
             s_idx = sst.add(h_label)
             hdr_cells.append(f'<c r="{ref}" s="{header_xf}" t="s"><v>{s_idx}</v></c>')
-        xml_rows.append(f'<row r="1" ht="24" customHeight="1">{"".join(hdr_cells)}</row>')
+        xml_rows.append(f'<row r="{hdr_row_num}" ht="24" customHeight="1">{"".join(hdr_cells)}</row>')
 
         # Data-rijen
-        for r_offset, r_info in enumerate(data_rows, start=2):
+        for r_offset, r_info in enumerate(data_rows, start=data_start_row):
             ht = r_info.get("height", 20.0)
             c_parts = []
             for c_i, (val, xf_idx, is_num) in enumerate(r_info["cells"], start=1):
@@ -876,6 +944,7 @@ def generate_pakbon_xlsx(state, out_path=None):
             xml_rows.append(f'<row r="{r_offset}" ht="{ht}" customHeight="1">{"".join(c_parts)}</row>')
 
         tab_sel = ' tabSelected="1"' if sheet_idx == 1 else ""
+        top_left = f"A{data_start_row}"
         return (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
@@ -883,12 +952,13 @@ def generate_pakbon_xlsx(state, out_path=None):
             '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>'
             f'<dimension ref="A1:{last_col}{total_rows}"/>'
             f'<sheetViews><sheetView{tab_sel} workbookViewId="0">'
-            '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
-            '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/>'
+            f'<pane ySplit="{hdr_row_num}" topLeftCell="{top_left}" activePane="bottomLeft" state="frozen"/>'
+            f'<selection pane="bottomLeft" activeCell="{top_left}" sqref="{top_left}"/>'
             '</sheetView></sheetViews>'
             '<sheetFormatPr defaultRowHeight="19"/>'
             f'{cols_xml}'
             f'<sheetData>{"".join(xml_rows)}</sheetData>'
+            f'{merge_xml}'
             '<pageMargins left="0.35" right="0.35" top="0.45" bottom="0.45" header="0.2" footer="0.2"/>'
             '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>'
             '</worksheet>'
@@ -1141,6 +1211,7 @@ def generate_pakbon_xlsx(state, out_path=None):
             '</Relationships>',
         )
 
+        print_rows_ref = "$1:$2" if opmerking_clean else "$1:$1"
         z.writestr(
             "xl/workbook.xml",
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -1153,9 +1224,9 @@ def generate_pakbon_xlsx(state, out_path=None):
             '<sheet name="Overzicht Nick" sheetId="3" r:id="rId3"/>'
             '</sheets>'
             '<definedNames>'
-            '<definedName name="_xlnm.Print_Titles" localSheetId="0">\'Picker\'!$1:$1</definedName>'
-            '<definedName name="_xlnm.Print_Titles" localSheetId="1">\'Chauffeur\'!$1:$1</definedName>'
-            '<definedName name="_xlnm.Print_Titles" localSheetId="2">\'Overzicht Nick\'!$1:$1</definedName>'
+            f'<definedName name="_xlnm.Print_Titles" localSheetId="0">\'Picker\'!{print_rows_ref}</definedName>'
+            f'<definedName name="_xlnm.Print_Titles" localSheetId="1">\'Chauffeur\'!{print_rows_ref}</definedName>'
+            f'<definedName name="_xlnm.Print_Titles" localSheetId="2">\'Overzicht Nick\'!{print_rows_ref}</definedName>'
             '</definedNames>'
             '</workbook>',
         )
@@ -1406,26 +1477,28 @@ class _PdfCanvas:
 
 def generate_pakbon_pdf(state, out_path=None, roles=None):
     """
-    Genereert een strakke, printklare A4 Landscape PDF met alle 3 overzichten:
+    Genereert een strakke, printklare A4 Landscape PDF met een vrij te kiezen
+    selectie uit de 3 overzichten:
       - Picker (Magazijn Picklijst)
       - Chauffeur (Laad- & Retourlijst)
-      - Overzicht Nick (Master Controle)
-    Elke rol start op een nieuwe pagina zodat Nick direct kan printen en uitdelen.
+      - Overzicht Nick / Master (Master Controle)
+    Elke gekozen rol start op een nieuwe pagina zodat Nick direct kan printen en uitdelen.
+    Indien state['opmerking'] ingevuld is, verschijnt die bovenaan in een opvallende Notice-box.
     """
     os.makedirs(PAKBON_OUT_DIR, exist_ok=True)
-    if roles is None:
-        roles = ["picker", "chauffeur", "nick"]
+    roles = normalize_pakbon_roles(roles)
 
     if out_path is None:
         slug = _safe_filename_slug(state.get("klant_label", "Orders"))
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M")
-        role_tag = "Alle3" if len(roles) == 3 else "_".join(roles)
+        role_tag = _format_role_filename_tag(roles)
         out_path = os.path.join(PAKBON_OUT_DIR, f"Pakbon_{slug}_{role_tag}_{stamp}.pdf")
 
     rows = state.get("rows", [])
     views = build_role_views(rows)
     stats = views["stats"]
     klant_label = state.get("klant_label", "Openstaande orders")
+    opmerking = _clean_xml_text(state.get("opmerking") or "").strip()
     now_str = datetime.datetime.now().strftime("%d/%m/%Y %H:%M")
 
     MARGIN_X = 22.0
@@ -1480,6 +1553,59 @@ def generate_pakbon_pdf(state, out_path=None, roles=None):
             box_w=140,
         )
         return bar_y + 24.0
+
+    def draw_notice_box(y, note_text):
+        """Tekent een opvallende, contrastrijke Notice-box met Nicks opmerking boven de tabel."""
+        accent_w = 5.0
+        badge_x = MARGIN_X + 13.0
+        badge_w = 76.0
+        badge_h = 15.5
+        text_x = badge_x + badge_w + 11.0
+        text_max_w = CONTENT_W - (text_x - MARGIN_X) - 12.0
+        note_font_sz = 10.0
+        note_line_h = 13.0
+
+        note_lines = _pdf_wrap_text(note_text, text_max_w, note_font_sz, bold=True)
+        if len(note_lines) > 10:
+            note_lines = note_lines[:9] + [note_lines[9].rstrip() + " ..."]
+
+        n_lines = len(note_lines)
+        vis_text_h = (n_lines - 1) * note_line_h + 8.4
+        box_h = max(27.0, n_lines * note_line_h + 14.0)
+
+        # Amber callout-achtergrond + rand + dikke linker accentbalk
+        pdf.rect(MARGIN_X, y, CONTENT_W, box_h, fill_hex="FFFBEB", stroke_hex="F59E0B", line_w=0.9)
+        pdf.rect(MARGIN_X, y, accent_w, box_h, fill_hex="D97706")
+
+        first_base_y = y + (box_h - vis_text_h) / 2.0 + 7.7
+        if n_lines == 1:
+            badge_y = y + (box_h - badge_h) / 2.0
+        else:
+            badge_y = max(y + 5.5, first_base_y - 11.2)
+
+        pdf.rect(badge_x, badge_y, badge_w, badge_h, fill_hex="B45309")
+        pdf.text(
+            badge_x,
+            badge_y + 10.6,
+            "OPMERKING",
+            size=7.8,
+            bold=True,
+            color_hex="FFFFFF",
+            align="center",
+            box_w=badge_w,
+        )
+
+        for li, ln in enumerate(note_lines):
+            pdf.text(
+                text_x,
+                first_base_y + li * note_line_h,
+                ln,
+                size=note_font_sz,
+                bold=True,
+                color_hex="1E293B",
+            )
+
+        return y + box_h + 5.0
 
     def draw_table_header(y, col_defs, hdr_hex):
         h = 18.5
@@ -1566,15 +1692,17 @@ def generate_pakbon_pdf(state, out_path=None, roles=None):
             ]
             items = views["nick"]
 
-        def start_section_page(include_table_header=True):
+        def start_section_page(include_table_header=True, include_notice=False):
             pdf.new_page()
             page_meta.append((role_title, role_badge, accent_hex))
             y0 = draw_banner(role_title, role_badge, accent_hex, subtitle, pills)
+            if include_notice and opmerking:
+                y0 = draw_notice_box(y0, opmerking)
             if include_table_header:
                 return draw_table_header(y0, col_defs, accent_hex)
             return y0
 
-        y = start_section_page(include_table_header=True)
+        y = start_section_page(include_table_header=True, include_notice=True)
 
         if not items:
             pdf.rect(MARGIN_X, y, CONTENT_W, 28, fill_hex="F8FAFC", stroke_hex="CBD5E1", line_w=0.5)
