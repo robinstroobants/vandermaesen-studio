@@ -15,6 +15,9 @@ data/
 *.csv
 *.zip
 
+# Interne werk- & tijdsregistratie (nooit mee naar GitHub pushen)
+PROJECT_LOG.md
+
 # macOS / Windows / Python systeem-bestanden
 .DS_Store
 __pycache__/

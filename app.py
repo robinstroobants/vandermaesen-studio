@@ -29,6 +29,7 @@ from vdm_engine import (
     CONFIG_JSON_PATH,
     VOORWAARDEN_PATH,
     MASTER_EXCEL_PATH,
+    MASTER_5TAB_TAB_COLUMNS,
     ALL_TAB_LABELS,
     get_files_status,
     load_config_json,
@@ -2240,6 +2241,8 @@ HTML_UI = r"""<!DOCTYPE html>
     </div>
   </div>
 
+  <div id="bron-preflight-banner" class="alert-panel is-neutral" style="display:none; margin-bottom:14px; padding:10px 14px; font-size:12.5px;"></div>
+
   <!-- Compacte Bovenbalk: Prijsronde + Actieve Klanten + Markdown Mailer -->
   <div class="top-bar-grid">
     <div class="campaign-box">
@@ -2873,16 +2876,16 @@ HTML_UI = r"""<!DOCTYPE html>
         <input type="text" id="edit-klantnr">
       </div>
       <div class="form-group">
-        <label>Voornaam Contactpersoon (bv. Anja en Mario)</label>
-        <input type="text" id="edit-contact" placeholder="bv. Anja en Mario" oninput="autoUpdateGreeting()">
+        <label>Contactpersoon(en) (meerdere met ; scheiden)</label>
+        <input type="text" id="edit-contact" placeholder="bv. Mario De Peet ; Anja Van Laer" oninput="autoUpdateGreeting()">
       </div>
       <div class="form-group">
-        <label>E-mailadres (voor Outlook .eml)</label>
-        <input type="text" id="edit-email" placeholder="bv. anmabeton@hotmail.be">
+        <label>E-mailadres(sen) (meerdere met ; scheiden)</label>
+        <input type="text" id="edit-email" placeholder="bv. info@klant.be ; aankoop@klant.be" oninput="autoUpdateGreeting()">
       </div>
       <div class="form-group" style="grid-column: span 2;">
         <label>Exacte Aanspreking bovenaan de mail (gebruik / voor nieuwe regel)</label>
-        <input type="text" id="edit-aanspreking" placeholder="bv. Goedemiddag Anja, / Goedemiddag Mario">
+        <input type="text" id="edit-aanspreking" placeholder="bv. Goedemiddag Mario, / Goedemiddag Anja,">
       </div>
       <div class="form-group">
         <label>Taal (NL / FR)</label>
@@ -2892,20 +2895,24 @@ HTML_UI = r"""<!DOCTYPE html>
         </select>
       </div>
       <div class="form-group">
-        <label>% Korting RP &amp; SP (bv. 8 of -6)</label>
+        <label>% Korting RP / RP Verpakt / SP (bv. 8 of -6)</label>
         <input type="number" step="0.01" id="edit-rp">
       </div>
       <div class="form-group">
-        <label>% Korting Poorten EP/DP (&lt; 10 stuks)</label>
+        <label>% Korting VPI &amp; VPZ (bv. 8 of -6)</label>
+        <input type="number" step="0.01" id="edit-vpi">
+      </div>
+      <div class="form-group">
+        <label>% Korting VDM Band (Volle Pallet)</label>
+        <input type="number" step="0.5" id="edit-band-vp">
+      </div>
+      <div class="form-group">
+        <label>% Korting Poorten EP/DP/MAGNELUS (&lt; 10 stuks)</label>
         <input type="number" step="0.1" id="edit-ep1">
       </div>
       <div class="form-group">
         <label>% Korting Poorten EP/DP (&ge; 10 stuks)</label>
         <input type="number" step="0.1" id="edit-ep10">
-      </div>
-      <div class="form-group">
-        <label>% Korting VDM Band (Volle Pallet)</label>
-        <input type="number" step="0.5" id="edit-band-vp">
       </div>
       <div class="form-group">
         <label>MEHA Prijskolom</label>
@@ -2914,6 +2921,10 @@ HTML_UI = r"""<!DOCTYPE html>
           <option value="LENAERS">Speciale kolom LENAERS</option>
           <option value="LMDP">Speciale kolom LM - DE PRIL</option>
         </select>
+      </div>
+      <div class="form-group">
+        <label>TO DO VERKOOP (Sales-notitie)</label>
+        <input type="text" id="edit-todo" placeholder="bv. Terug benaderen voor VDM-poorten">
       </div>
     </div>
 
@@ -3081,20 +3092,43 @@ function renderFilesStatus() {
   const closeBtn = document.getElementById('btn-close-files-box');
   const titleEl = document.getElementById('files-box-title');
 
+  const pf = FILES_STATUS.preflight || { sheet_count: 0, error_cells: [], nog_aanmaken_count: 0 };
+  const sheetSuffix = pf.sheet_count ? ` · ${pf.sheet_count} tabbladen` : '';
+
   nlEl.innerHTML = FILES_STATUS.has_bron_nl
-    ? `<span style="color:var(--status-success);">${icoSvg('check')} Aanwezig (${FILES_STATUS.bron_nl_name})</span>`
+    ? `<span style="color:var(--status-success);">${icoSvg('check')} Aanwezig (${FILES_STATUS.bron_nl_name}${sheetSuffix})</span>`
     : `<span style="color:var(--status-danger);">${icoSvg('alert')} Ontbreekt — plaats in confidential/ of upload hieronder</span>`;
 
   cfgEl.innerHTML = FILES_STATUS.has_master_config
-    ? `<span style="color:var(--status-success);">${icoSvg('check')} Aanwezig (${FILES_STATUS.master_config_name || 'Ingeladen'})</span>`
+    ? `<span style="color:var(--status-success);">${icoSvg('check')} Aanwezig (${FILES_STATUS.master_config_name || '5-tab ingeladen'})</span>`
     : `<span style="color:var(--status-danger);">${icoSvg('alert')} Ontbreekt — plaats in confidential/ of upload hieronder</span>`;
 
   frEl.innerHTML = FILES_STATUS.has_bron_fr
     ? `<span style="color:var(--status-success);">${icoSvg('check')} Aanwezig (${FILES_STATUS.bron_fr_name})</span>`
     : `<span style="color:var(--text-muted);">${icoSvg('info')} Nog niet geladen (gebruikt voorlopig NL bronfile)</span>`;
 
-  const subTxt = FILES_STATUS.has_bron_nl ? `Bronfile: ${FILES_STATUS.bron_nl_name}` : 'Bronfile ontbreekt';
+  const subTxt = FILES_STATUS.has_bron_nl ? `Bronfile: ${FILES_STATUS.bron_nl_name}${sheetSuffix}` : 'Bronfile ontbreekt';
   document.getElementById('header-sub').textContent = subTxt;
+
+  const pfBanner = document.getElementById('bron-preflight-banner');
+  if (pfBanner) {
+    const msgs = [];
+    if (pf.error_cells && pf.error_cells.length > 0) {
+      const items = pf.error_cells.slice(0, 4).map(e => `${e.sheet}: ${escapeHtml(e.omschrijving || e.cell)}`).join(', ');
+      msgs.push(`<strong>${pf.error_cells.length} oningevulde bronprijs-cel(len)</strong> (${items}) — worden in klantlijsten veilig omgezet naar <em>"Op aanvraag"</em>.`);
+    }
+    if (pf.nog_aanmaken_count > 0) {
+      msgs.push(`<strong>${pf.nog_aanmaken_count} nieuwe artikelen</strong> staan in de bronfile nog op <em>"Nog aanmaken"</em> (automatisch gebundeld op tabblad 4 van de Dynamics F&amp;O-export).`);
+    }
+    if (FILES_STATUS.has_bron_nl && msgs.length > 0) {
+      pfBanner.innerHTML = `${icoSvg('info')} <span>${msgs.join(' &nbsp;•&nbsp; ')}</span>`;
+      pfBanner.style.display = 'flex';
+      pfBanner.style.alignItems = 'center';
+      pfBanner.style.gap = '8px';
+    } else {
+      pfBanner.style.display = 'none';
+    }
+  }
 
   const genAllBtn = document.getElementById('btn-gen-all');
   if (!FILES_STATUS.ready) {
@@ -3287,7 +3321,7 @@ function renderTable() {
     if (gf === 'INACTIEF' && c.actief) return false;
     if (lf !== 'ALL' && c.taal !== lf) return false;
     if (q) {
-      const hay = `${c.klantnaam} ${c.klantnr} ${c.contactpersoon || ''} ${c.aanspreking || ''} ${c.opmerking} ${c.email}`.toLowerCase();
+      const hay = `${c.klantnaam} ${c.klantnr} ${c.contactpersoon || ''} ${c.aanspreking || ''} ${c.todo_verkoop || ''} ${c.opmerking || ''} ${c.email || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -3306,16 +3340,18 @@ function renderTable() {
       : '-';
 
     let flags = [];
+    const tabsSet = new Set(c.tabbladen || []);
     if (c.toebeh_palletprijzen) flags.push('<span class="flag-pill">Toebeh. Pallet</span>');
     if (c.special_vpu) flags.push('<span class="flag-pill">Spec. VPU</span>');
     if (c.meha_mode !== 'STANDAARD') flags.push(`<span class="flag-pill">MEHA ${c.meha_mode}</span>`);
-    if (c.pk_apart) flags.push('<span class="flag-pill">PK/PP/Sloten</span>');
-    if (c.special_pres) flags.push('<span class="flag-pill">RP PRES</span>');
-    if (c.special_verpakt) flags.push('<span class="flag-pill">RP VERPAKT</span>');
-    if (c.special_vpb) flags.push('<span class="flag-pill">VPB</span>');
-    if (c.special_schets) flags.push('<span class="flag-pill">RP SCHETS</span>');
-    if (c.geen_meerkost_7016) flags.push('<span class="flag-pill flag-ok">7016 = 6005</span>');
-    if (c.opmerking) flags.push(`<div style="font-size:11.5px;color:var(--text-muted);margin-top:3px;">${c.opmerking}</div>`);
+    if (c.pk_apart || tabsSet.has('PK')) flags.push('<span class="flag-pill">PK/PP/Sloten</span>');
+    if (tabsSet.has('RP PRES')) flags.push('<span class="flag-pill">RP PRES</span>');
+    if (tabsSet.has('RP VP 1')) flags.push('<span class="flag-pill">RP VP 1</span>');
+    if (tabsSet.has('VPB')) flags.push('<span class="flag-pill">VPB</span>');
+    if (tabsSet.has('RP SCHETS')) flags.push('<span class="flag-pill">RP SCHETS</span>');
+    if (c.geen_meerkost_7016) flags.push('<span class="flag-pill flag-ok">7016 = 9005</span>');
+    const todoTxt = (c.todo_verkoop || c.opmerking || '').trim();
+    if (todoTxt) flags.push(`<div style="font-size:11.5px;color:var(--status-warning, #b45309);font-weight:600;margin-top:3px;">TO DO: ${escapeHtml(todoTxt)}</div>`);
 
     const aansprPreview = (c.aanspreking || '').replace(/\n/g, ' • ');
 
@@ -3340,12 +3376,32 @@ function renderTable() {
   }).join('');
 }
 
+function extractFirstNameJs(personName, rawEmail) {
+  const clean = (personName || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const up = clean.toUpperCase();
+  if (up === 'LUX DANI') return 'Dani';
+  if (up === 'SMEKENS GLENN') return 'Glenn';
+  const tokens = clean.split(' ');
+  if (tokens.length === 1) return tokens[0];
+  if (tokens.length === 2 && rawEmail) {
+    const t0 = tokens[0].toLowerCase().replace(/[^a-z0-9]/g, '');
+    const t1 = tokens[1].toLowerCase().replace(/[^a-z0-9]/g, '');
+    const locals = rawEmail.split(/[;,]+/).map(e => (e.split('@')[0] || '').toLowerCase().replace(/[^a-z0-9]/g, '')).filter(Boolean);
+    if (t1.length >= 3 && locals.some(lp => lp.startsWith(t1)) && !locals.some(lp => lp.startsWith(t0))) {
+      return tokens[1];
+    }
+  }
+  return tokens[0];
+}
+
 function autoUpdateGreeting() {
   const contact = document.getElementById('edit-contact').value.trim();
-  const klantnaam = document.getElementById('edit-klantnaam').value.trim().replace(' (SPECIALS)', '');
+  const rawEmail = (document.getElementById('edit-email').value || '').trim();
+  const klantnaam = document.getElementById('edit-klantnaam').value.trim().replace(/\s*\((?:SPECIALS|STANDAARD_ROOD|CATEGORIE_BLAUW|INACTIEF|SPORADISCH|STOPGEZET)\)\s*$/, '');
   const lang = document.getElementById('edit-taal').value;
   if (contact) {
-    const parts = contact.split(/[,&/]|\s+en\s+|\s+et\s+/i).map(s => s.trim()).filter(Boolean);
+    const parts = contact.split(/[;,&/]|\s+en\s+|\s+et\s+/i).map(s => extractFirstNameJs(s, rawEmail)).filter(Boolean);
     const prefix = lang === 'FR' ? 'Bonjour' : 'Goedemiddag';
     document.getElementById('edit-aanspreking').value = parts.map(p => `${prefix} ${p},`).join(' / ');
   } else {
@@ -3367,10 +3423,12 @@ function openEditModal(id) {
   document.getElementById('edit-aanspreking').value = (c.aanspreking || '').replace(/\n/g, ' / ');
   document.getElementById('edit-taal').value = c.taal;
   document.getElementById('edit-rp').value = +(c.korting_rp * 100).toFixed(2);
+  document.getElementById('edit-vpi').value = +((c.korting_vpi || 0) * 100).toFixed(2);
   document.getElementById('edit-ep1').value = +(c.korting_ep_lt10 * 100).toFixed(2);
   document.getElementById('edit-ep10').value = +(c.korting_ep_ge10 * 100).toFixed(2);
   document.getElementById('edit-band-vp').value = +(c.korting_band_pallet * 100).toFixed(2);
   document.getElementById('edit-meha').value = c.meha_mode;
+  document.getElementById('edit-todo').value = c.todo_verkoop || c.opmerking || '';
   document.getElementById('edit-toebeh-pal').checked = c.toebeh_palletprijzen;
   document.getElementById('edit-spec-vpu').checked = c.special_vpu;
   document.getElementById('edit-ral7016').checked = c.geen_meerkost_7016;
@@ -3379,7 +3437,7 @@ function openEditModal(id) {
   const tabsCont = document.getElementById('edit-tabs-container');
   tabsCont.innerHTML = ALL_TABS.map(t => {
     const checked = c.tabbladen.includes(t.code) ? 'checked' : '';
-    return `<label><input type="checkbox" class="tab-chk" value="${t.code}" ${checked}> <strong>${t.code}</strong></label>`;
+    return `<label title="${escapeHtml(t.label)}"><input type="checkbox" class="tab-chk" value="${t.code}" ${checked}> <strong>${t.code}</strong></label>`;
   }).join('');
 
   document.getElementById('edit-modal').classList.add('open');
@@ -3400,16 +3458,20 @@ async function saveCustomer() {
   c.aanspreking = document.getElementById('edit-aanspreking').value.split('/').map(s => s.trim()).join('\n');
   c.taal = document.getElementById('edit-taal').value;
   c.korting_rp = parseFloat(document.getElementById('edit-rp').value || '0') / 100.0;
+  c.korting_vpi = parseFloat(document.getElementById('edit-vpi').value || '0') / 100.0;
   c.korting_ep_lt10 = parseFloat(document.getElementById('edit-ep1').value || '0') / 100.0;
   c.korting_ep_ge10 = parseFloat(document.getElementById('edit-ep10').value || '0') / 100.0;
   c.korting_band_pallet = parseFloat(document.getElementById('edit-band-vp').value || '0') / 100.0;
   c.meha_mode = document.getElementById('edit-meha').value;
+  const todoVal = document.getElementById('edit-todo').value.trim();
+  c.todo_verkoop = todoVal;
+  c.opmerking = todoVal;
   c.toebeh_palletprijzen = document.getElementById('edit-toebeh-pal').checked;
   c.special_vpu = document.getElementById('edit-spec-vpu').checked;
   c.geen_meerkost_7016 = document.getElementById('edit-ral7016').checked;
   c.actief = document.getElementById('edit-actief').checked;
   c.tabbladen = Array.from(document.querySelectorAll('.tab-chk:checked')).map(el => el.value);
-  c.pk_apart = c.tabbladen.includes('PK');
+  c.pk_apart = c.tabbladen.some(t => ['PK', 'PK DS', 'PP SETS', 'SLOTEN'].includes(t));
 
   closeModal();
   updateStats();
@@ -4569,7 +4631,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             dvars = get_date_variables(settings.get("ingangsdatum_iso", "2026-06-01"))
             fstatus = get_files_status()
             logo_info = get_active_mail_logo(settings)
-            all_tabs = [{"code": k, "label": v} for k, v in ALL_TAB_LABELS.items()]
+            all_tabs = [{"code": k, "label": ALL_TAB_LABELS.get(k, k)} for k, _ in MASTER_5TAB_TAB_COLUMNS]
             updated_now = list(JUST_UPDATED_FILES)
             JUST_UPDATED_FILES = []
             self._send_json({
@@ -4818,7 +4880,8 @@ class StudioHandler(BaseHTTPRequestHandler):
                     custs = parse_voorwaarden_excel(VOORWAARDEN_PATH)
                     generate_master_klantenconfig_excel(custs, MASTER_EXCEL_PATH)
                 save_config_json(custs, CONFIG_JSON_PATH)
-                self._send_json({"ok": True, "message": f"Klantenconfiguratie ingeladen ({len(custs)} klanten)!"})
+                act_cnt = sum(1 for c in custs if c.get("actief"))
+                self._send_json({"ok": True, "message": f"Klantenconfiguratie ingeladen ({act_cnt} actieve / {len(custs)} totale klanten)!"})
             else:
                 self._send_json({"ok": False, "error": "Onbekend bestandstype"}, 400)
 

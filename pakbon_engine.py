@@ -548,6 +548,13 @@ ROLE_FILENAME_LABELS = {
     "nick": "Master",
 }
 
+# Vaste statiegeld-palletten onderaan Picker-, Chauffeur- en Master-lijsten
+STATIEGELD_PALLET_ROWS = (
+    ("P101150", "EUROPALLET", ""),
+    ("P100200", "VDM-PALLET", "RAL 9005"),
+    ("P100200", "VDM-PALLET", "RAL 6005"),
+)
+
 
 def normalize_pakbon_roles(roles):
     """
@@ -967,7 +974,7 @@ def generate_pakbon_xlsx(state, out_path=None):
     # ---- TAB 1: PICKER ----
     picker_cols = [
         ("Leveringsnaam", 15),
-        ("Kleur", 13),
+        ("Kleur", 14),
         ("Tekst", 44),
         ("Aantal", 10),
         ("Klaar gezet", 12),
@@ -1125,6 +1132,42 @@ def generate_pakbon_xlsx(state, out_path=None):
                     (item["bestelopdracht"], xf_cell, False),
                 ],
             })
+
+    def append_pallet_rows_xlsx(target_rows, ncols, hdr_xf):
+        """Voegt onderaan een overzichtelijk statiegeld-pallettentabelletje (5 kolommen, 3 rijen) toe."""
+        target_rows.append({
+            "height": 12.0,
+            "cells": [("", xf_spacer, False) for _ in range(ncols)],
+        })
+        pallet_hdr = ["Artikel", "Omschrijving", "Configuratie", "Mee", "Retour"]
+        hdr_cells = [(lbl, hdr_xf, False) for lbl in pallet_hdr]
+        hdr_cells.extend(("", xf_spacer, False) for _ in range(max(0, ncols - 5)))
+        target_rows.append({
+            "height": 22.0,
+            "cells": hdr_cells,
+        })
+        for art_nr, oms, cfg in STATIEGELD_PALLET_ROWS:
+            if cfg:
+                ral_st = resolve_ral_style(cfg)
+                cfg_xf = get_ral_xf({"ral_bg": ral_st["bg_hex"], "ral_fg": ral_st["text_hex"]})
+            else:
+                cfg_xf = xf_cell_center
+            p_cells = [
+                (art_nr, xf_cell_bold, False),
+                (oms, xf_cell, False),
+                (cfg, cfg_xf, False),
+                ("", xf_checkbox, False),
+                ("", xf_checkbox, False),
+            ]
+            p_cells.extend(("", xf_spacer, False) for _ in range(max(0, ncols - 5)))
+            target_rows.append({
+                "height": 23.0,
+                "cells": p_cells,
+            })
+
+    append_pallet_rows_xlsx(picker_sheet_rows, len(picker_cols), xf_hdr_picker)
+    append_pallet_rows_xlsx(chauf_sheet_rows, len(chauf_cols), xf_hdr_chauf)
+    append_pallet_rows_xlsx(nick_sheet_rows, len(nick_cols), xf_hdr_nick)
 
     sheet_defs = [
         ("Picker", picker_cols, xf_hdr_picker, picker_sheet_rows),
@@ -1821,6 +1864,83 @@ def generate_pakbon_pdf(state, out_path=None, roles=None):
                             )
                     x += col_w
                 y += row_h
+
+        # Statiegeld-pallettentabel onderaan ELKE lijst (Picker, Chauffeur én Master)
+        pallet_cols = [
+            ("Artikel", 78.0, "left"),
+            ("Omschrijving", 148.0, "left"),
+            ("Configuratie", 96.0, "center"),
+            ("Mee", 88.0, "center"),
+            ("Retour", 88.0, "center"),
+        ]
+        pallet_table_w = sum(w for _, w, _ in pallet_cols)
+        pallet_title_h = 15.5
+        pallet_hdr_h = 17.5
+        pallet_row_h = 21.0
+        pallet_block_h = pallet_title_h + pallet_hdr_h + len(STATIEGELD_PALLET_ROWS) * pallet_row_h
+
+        if y + 8.0 + pallet_block_h > MAX_Y:
+            y = start_section_page(include_table_header=False)
+        else:
+            y += 8.0
+
+        # Titelbalk boven pallettentabel
+        pdf.rect(MARGIN_X, y, pallet_table_w, pallet_title_h, fill_hex="F1F5F9", stroke_hex="94A3B8", line_w=0.5)
+        pdf.text(
+            MARGIN_X + 6.0,
+            y + 10.8,
+            "STATIEGELD-PALLETTEN (TELLING LADEN & RETOUR)",
+            size=7.6,
+            bold=True,
+            color_hex="1E293B",
+        )
+        y += pallet_title_h
+
+        # Kolomkoppen pallettentabel
+        px = MARGIN_X
+        for p_lbl, p_w, p_align in pallet_cols:
+            pdf.rect(px, y, p_w, pallet_hdr_h, fill_hex=accent_hex, stroke_hex="0F172A", line_w=0.5)
+            pdf.text(
+                px + 5.0,
+                y + 11.6,
+                p_lbl,
+                size=7.8,
+                bold=True,
+                color_hex="FFFFFF",
+                align=p_align,
+                box_w=p_w - 10.0,
+            )
+            px += p_w
+        y += pallet_hdr_h
+
+        # 3 vaste palletrijen met RAL-kleurbadge + ruime schrijfvakken voor Mee & Retour
+        for art_nr, oms, cfg in STATIEGELD_PALLET_ROWS:
+            ral_st = resolve_ral_style(cfg) if cfg else None
+            cfg_bg = ral_st["bg_hex"] if ral_st else "FFFFFF"
+            cfg_fg = ral_st["text_hex"] if ral_st else "1E293B"
+            row_cells = [
+                (art_nr, "FFFFFF", "0F172A", True, "left", "CBD5E1", 0.45),
+                (oms, "FFFFFF", "1E293B", False, "left", "CBD5E1", 0.45),
+                (cfg, cfg_bg, cfg_fg, True, "center", "64748B" if cfg else "CBD5E1", 0.45),
+                ("", "FFFFFF", "0F172A", False, "center", "475569", 0.65),
+                ("", "FFFFFF", "0F172A", False, "center", "475569", 0.65),
+            ]
+            px = MARGIN_X
+            for (_, p_w, _), (c_txt, c_bg, c_fg, c_bold, c_align, b_hex, b_w) in zip(pallet_cols, row_cells):
+                pdf.rect(px, y, p_w, pallet_row_h, fill_hex=c_bg, stroke_hex=b_hex, line_w=b_w)
+                if c_txt:
+                    pdf.text(
+                        px + 5.0,
+                        y + 13.8,
+                        c_txt,
+                        size=8.2,
+                        bold=c_bold,
+                        color_hex=c_fg,
+                        align=c_align,
+                        box_w=p_w - 10.0,
+                    )
+                px += p_w
+            y += pallet_row_h
 
         # Extra aftekenstrook onderaan de Chauffeurslijst (nooit loze tabelkop erboven!)
         if role_key == "chauffeur":

@@ -281,6 +281,48 @@ class TestPakbonEngine(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_statiegeld_pallet_table_in_pdf_and_xlsx(self):
+        st = _sample_state(opmerking="")
+        pdf_path = pakbon_engine.generate_pakbon_pdf(st, roles=["picker", "chauffeur", "nick"])
+        pages, streams = _extract_pdf_streams_text(pdf_path)
+        self.assertEqual(pages, 3)
+        for stream in streams:
+            self.assertIn("(STATIEGELD-PALLETTEN", stream)
+            self.assertIn("(P101150)", stream)
+            self.assertIn("(EUROPALLET)", stream)
+            self.assertIn("(P100200)", stream)
+            self.assertIn("(VDM-PALLET)", stream)
+            self.assertIn("(RAL 9005)", stream)
+            self.assertIn("(RAL 6005)", stream)
+            self.assertIn("(Mee)", stream)
+            self.assertIn("(Retour)", stream)
+        # Op chauffeurslijst moet de pallettentabel bóven de handtekeningstrook staan
+        self.assertLess(streams[1].index("(VDM-PALLET)"), streams[1].index("(Handtekening klant:"))
+
+        # Pagina-overloop test: 21 rijen vullen pagina 1 bijna vol -> pallettentabel mag op pagina 2 geen loze ordertabel-header tekenen
+        many_rows = []
+        base_row = st["rows"][0]
+        for idx in range(21):
+            r_copy = dict(base_row)
+            r_copy["id"] = f"L{idx+1:04d}"
+            r_copy["tekst"] = f"RP 48-1,5-2000 ORDERREGEL {idx+1}"
+            many_rows.append(r_copy)
+        st_many = dict(st)
+        st_many["rows"] = many_rows
+        pdf_many = pakbon_engine.generate_pakbon_pdf(st_many, roles=["picker"])
+        p_many, s_many = _extract_pdf_streams_text(pdf_many)
+        self.assertGreaterEqual(p_many, 2)
+        self.assertIn("(EUROPALLET)", s_many[-1])
+
+        # Controleer Excel-export (alle 3 tabbladen)
+        xlsx_path = pakbon_engine.generate_pakbon_xlsx(st)
+        with zipfile.ZipFile(xlsx_path, "r") as z:
+            sst_xml = z.read("xl/sharedStrings.xml").decode("utf-8")
+            for term in ("Artikel", "Omschrijving", "Configuratie", "Mee", "Retour", "P101150", "EUROPALLET", "P100200", "VDM-PALLET", "RAL 9005", "RAL 6005"):
+                self.assertIn(term, sst_xml)
+            for idx in (1, 2, 3):
+                ET.fromstring(z.read(f"xl/worksheets/sheet{idx}.xml"))
+
 
 if __name__ == "__main__":
     unittest.main()

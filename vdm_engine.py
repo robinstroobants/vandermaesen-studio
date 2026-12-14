@@ -18,12 +18,12 @@ import urllib.error
 import urllib.request
 from email import policy
 from email.message import EmailMessage
-from email.utils import formatdate
+from email.utils import formataddr, formatdate
 import zipfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
 
-APP_VERSION = "1.3.5"
+APP_VERSION = "1.4.0"
 # Zodra je de GitHub repo aanmaakt, vul je hier de raw base URL in voor 1-klik updates bij Nick:
 GITHUB_RAW_BASE_URL = os.environ.get(
     "VDM_UPDATE_URL",
@@ -96,6 +96,8 @@ FR_MAANDEN = [
 
 STANDARD_TABS_META = [
     ("RP", "Ronde palen (RP)"),
+    ("RP V 2", "Ronde palen verpakt per 2 (RP V 2)"),
+    ("RP V 30", "Ronde palen verpakt per 30 (RP V 30)"),
     ("SP", "Steunpalen (SP)"),
     ("TOEBEH", "Toebehoren (TOEBEH)"),
     ("DS 2D", "Dubbel staalmatten 2D (DS 2D)"),
@@ -116,6 +118,7 @@ STANDARD_TABS_META = [
     ("EPDS", "Enkele poorten met dubbel staalmatvulling (EPDS)"),
     ("DPDS", "Dubbele poorten met dubbel staalmatvulling (DPDS)"),
     ("MAATP", "Toeslag maatpoorten (MAATP)"),
+    ("MAGNELUS", "Magnelus poorten (MAGNELUS)"),
 ]
 
 OPTIONAL_TABS_META = [
@@ -126,10 +129,47 @@ OPTIONAL_TABS_META = [
     ("RP SCHETS", "Ronde palen met schetsplaat (RP SCHETS)"),
     ("RP PRES", "Ronde palen met geperst uiteinde (RP PRES)"),
     ("VPB", "Vierkante palen met boringen (VPB)"),
-    ("RP VERPAKT", "Ronde palen verpakt (RP VERPAKT)"),
+    ("RP VP 1", "Ronde palen verpakt per stuk (RP VP 1)"),
+]
+
+# Exacte 32 tabblad-kolommen (C..AH) uit Nicks nieuwe 5-tab Master Klantenconfiguratie
+MASTER_5TAB_TAB_COLUMNS = [
+    ("RP", "Ronde palen (RP) tabblad zichtbaar"),
+    ("RP V 2", "Ronde palen verpakt per 2 (RP V 2) tabblad zichtbaar"),
+    ("RP V 30", "Ronde palen verpakt per 30 (RP V 30) tabblad zichtbaar"),
+    ("SP", "Steunpalen (SP) tabblad zichtbaar"),
+    ("TOEBEH", "Toebehoren (TOEBEH) tabblad zichtbaar"),
+    ("DS 2D", "Dubbel staalmatten 2D (DS 2D) tabblad zichtbaar"),
+    ("PREST 3D", "Prestipli staalmatten 3D (PREST 3D) tabblad zichtbaar"),
+    ("VPI", "Vierkante palen met inserts (VPI) tabblad zichtbaar"),
+    ("VPZ", "Vierkante palen (VPZ) tabblad zichtbaar"),
+    ("VPUS", "Vierkante palen met smalle U (VPUS) tabblad zichtbaar"),
+    ("VPUB", "Vierkante palen met brede U (VPUB) tabblad zichtbaar"),
+    ("VP + VOET", "Palen op voetplaat + losse voeten (VP+VOET) tabblad zichtbaar"),
+    ("SKP", "Steenkorfpalen (SKP) tabblad zichtbaar"),
+    ("VDM GP", "VDM gleufpalen (VDM GP) tabblad zichtbaar"),
+    ("VLP GP", "VLP gleufpalen (VLP GP) tabblad zichtbaar"),
+    ("MEHA GP", "MEHA gleufpalen (MEHA GP) tabblad zichtbaar"),
+    ("VDM BAND", "VDM band (VDM BAND) tabblad zichtbaar"),
+    ("BPH", "Betonplaathouders (BPH) tabblad zichtbaar"),
+    ("EP", "Enkele tuinpoorten (EP) tabblad zichtbaar"),
+    ("DP", "Dubbele tuinpoorten (DP) tabblad zichtbaar"),
+    ("EPDS", "Enkele poorten met dubbel staalmatvulling (EPDS) tabblad zichtbaar"),
+    ("DPDS", "Dubbele poorten met dubbel staalmatvulling (DPDS) tabblad zichtbaar"),
+    ("MAATP", "Toeslag maatpoorten (MAATP) tabblad zichtbaar"),
+    ("MAGNELUS", "Magnelus poorten (MAGNELUS) tabblad zichtbaar"),
+    ("PK", "PK tabblad zichtbaar"),
+    ("PK DS", "PK DS tabblad zichtbaar"),
+    ("PP SETS", "PP SETS tabblad zichtbaar"),
+    ("SLOTEN", "SLOTEN tabblad zichtbaar"),
+    ("RP SCHETS", "RP SCHETS tabblad zichtbaar"),
+    ("RP PRES", "RP PRES tabblad zichtbaar"),
+    ("VPB", "VPB tabblad zichtbaar"),
+    ("RP VP 1", "RP VP 1 tabblad zichtbaar"),
 ]
 
 ALL_TAB_LABELS = dict(STANDARD_TABS_META + OPTIONAL_TABS_META)
+ALL_TAB_LABELS.setdefault("RP VERPAKT", "Ronde palen verpakt (RP VERPAKT)")
 
 KNOWN_FRENCH_CLIENTS = {
     "ARDENNES CLOTURES",
@@ -140,13 +180,22 @@ KNOWN_FRENCH_CLIENTS = {
     "ESPACE CHASSART",
     "EURO-FENCING",
     "LEBOUTTE & CIE SPRL",
-    "MATTELE ALAIN",
     "BOLOGNE",
-    "MOULAN",
+    "BOLOGNE SRL",
 }
+
+REVERSED_CONTACT_FIRSTNAMES = {
+    "LUX DANI": "Dani",
+    "SMEKENS GLENN": "Glenn",
+}
+
+_VERPAKT_STRIP_COLS = {"L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"}
 
 INTERNAL_COLS_TO_STRIP = {
     "RP": {"K", "L", "M"},
+    "RP V 2": set(_VERPAKT_STRIP_COLS),
+    "RP V 30": set(_VERPAKT_STRIP_COLS),
+    "RP VP 1": set(_VERPAKT_STRIP_COLS),
     "DS 2D": {"H", "I", "J", "K", "L"},
     "PREST 3D": {"H", "I", "J", "K", "L", "M", "N", "O", "P", "Q"},
     "VPI": {"H", "I", "J", "K", "L"},
@@ -160,6 +209,7 @@ INTERNAL_COLS_TO_STRIP = {
     "EPDS": {"I", "J", "K"},
     "DPDS": {"I", "J", "K"},
     "MAATP": {"F", "G", "H", "I", "J", "K"},
+    "MAGNELUS": {"I", "J", "K"},
     "PK": {"L", "M", "N", "O", "P", "Q", "R", "S", "T"},
     "PK DS": {"L", "M", "N", "O", "P", "Q", "R", "S"},
     "RP SCHETS": {"H", "I", "J", "K", "L", "M", "N", "O"},
@@ -229,26 +279,87 @@ def get_date_variables(ingangsdatum_iso="2026-06-01"):
     }
 
 
+def parse_email_list(raw_email):
+    """Splitst één of meerdere e-mailadressen (gescheiden door ';' of ',') in een zuivere lijst."""
+    if not raw_email:
+        return []
+    out = []
+    for part in re.split(r"[;,]+", str(raw_email)):
+        addr = part.strip()
+        if addr and "@" in addr and addr not in out:
+            out.append(addr)
+    return out
+
+
+def split_contact_persons(raw_contact):
+    """Splitst meerdere contactpersonen op ';', ',', '&', '/', ' en ' of ' et '."""
+    if not raw_contact:
+        return []
+    return [
+        p.strip()
+        for p in re.split(r"[;,&/]|\s+en\s+|\s+et\s+", str(raw_contact), flags=re.IGNORECASE)
+        if p and p.strip()
+    ]
+
+
+def extract_contact_first_name(person_name, raw_email=""):
+    """
+    Haalt de voornaam uit een volledige naam (bv. 'Kamiel Vandendriessche' -> 'Kamiel',
+    'Marie-Noëlle Collet' -> 'Marie-Noëlle') en herkent omgekeerde notaties zoals
+    'Smekens Glenn' (via glenn@dfence.be of override) en 'Lux Dani' -> 'Dani'.
+    """
+    clean = re.sub(r"\s+", " ", str(person_name or "").strip())
+    if not clean:
+        return ""
+    up = clean.upper()
+    if up in REVERSED_CONTACT_FIRSTNAMES:
+        return REVERSED_CONTACT_FIRSTNAMES[up]
+    tokens = clean.split(" ")
+    if len(tokens) == 1:
+        return tokens[0]
+    if len(tokens) == 2 and raw_email:
+        t0 = re.sub(r"[^a-z0-9]", "", tokens[0].lower())
+        t1 = re.sub(r"[^a-z0-9]", "", tokens[1].lower())
+        locals_clean = [
+            re.sub(r"[^a-z0-9]", "", addr.split("@", 1)[0].lower())
+            for addr in parse_email_list(raw_email)
+        ]
+        if len(t1) >= 3 and any(lp.startswith(t1) for lp in locals_clean) and not any(lp.startswith(t0) for lp in locals_clean):
+            return tokens[1]
+    return tokens[0]
+
+
 def format_smart_greeting(customer):
     """
     Zorgt dat elke mail een persoonlijke aanspreking heeft:
-    1. Als er een specifieke aanspreking is ingevuld (bv. 'Goedemiddag Anja,\\nGoedemiddag Mario'), gebruik die.
-    2. Als er een contactpersoon (voornaam) is ingevuld, gebruik 'Goedemiddag [Voornaam],' / 'Bonjour [Voornaam],'.
-    3. Anders: gebruik een nette bedrijfsaanspreking 'Beste partner bij [Klantnaam],' (nooit een kale 'Beste,').
+    1. Als er een specifieke aanspreking is ingevuld (bv. 'Goedemiddag Anja,\\nGoedemiddag Mario,'), gebruik die
+       (tenzij daar nog ruwe ';' of ongesplitste achternamen in zaten).
+    2. Als er één of meerdere contactpersonen zijn ingevuld (bv. 'Mario De Peet ; Anja Van Laer'),
+       gebruik de voornamen: 'Goedemiddag Mario,\\nGoedemiddag Anja,' / 'Bonjour Cédric,'.
+    3. Anders: gebruik een nette bedrijfsaanspreking 'Beste team van [Klantnaam],' (nooit een kale 'Beste,').
     """
     lang = customer.get("taal", "NL")
     custom_aanspr = str(customer.get("aanspreking", "")).strip()
     contact = str(customer.get("contactpersoon", "")).strip()
-    klantnaam = customer.get("klantnaam", "").replace(" (SPECIALS)", "").replace(" (STANDAARD_ROOD)", "")
+    raw_email = str(customer.get("email", "")).strip()
+    klantnaam = (
+        customer.get("klantnaam", "")
+        .replace(" (SPECIALS)", "")
+        .replace(" (STANDAARD_ROOD)", "")
+        .replace(" (CATEGORIE_BLAUW)", "")
+        .replace(" (INACTIEF)", "")
+        .replace(" (SPORADISCH)", "")
+    )
 
-    if custom_aanspr and custom_aanspr.lower() not in ("beste,", "bonjour,", "beste", "bonjour"):
+    if custom_aanspr and custom_aanspr.lower() not in ("beste,", "bonjour,", "beste", "bonjour") and ";" not in custom_aanspr:
         return custom_aanspr
     if contact:
-        names = [n.strip() for n in re.split(r"[,&/]| en | et ", contact) if n.strip()]
-        if len(names) > 1:
+        persons = split_contact_persons(contact)
+        first_names = [extract_contact_first_name(p, raw_email) for p in persons]
+        first_names = [fn for fn in first_names if fn]
+        if first_names:
             prefix = "Bonjour" if lang == "FR" else "Goedemiddag"
-            return "\n".join(f"{prefix} {n}," for n in names)
-        return f"Bonjour {contact}," if lang == "FR" else f"Goedemiddag {contact},"
+            return "\n".join(f"{prefix} {fn}," for fn in first_names)
 
     if lang == "FR":
         return f"Bonjour l'équipe de {klantnaam},"
@@ -750,10 +861,283 @@ def save_config_json(customers, path=CONFIG_JSON_PATH):
         json.dump(customers, f, indent=2, ensure_ascii=False)
 
 
+def _extract_tab_code_from_header(header_text):
+    """Haalt de tabbladcode (bv. 'RP V 2', 'VP + VOET', 'MAGNELUS', 'PK DS') uit Nicks kolomkop."""
+    h = str(header_text or "").strip()
+    if not h or "tabblad zichtbaar" not in h.lower():
+        return None
+    m = re.search(r"\(([^()]+)\)", h)
+    if m:
+        code = m.group(1).strip()
+    else:
+        code = re.sub(r"\s*tabblad\s+zichtbaar.*$", "", h, flags=re.IGNORECASE).strip()
+    if code.upper().replace(" ", "") == "VP+VOET":
+        return "VP + VOET"
+    if code.upper().replace(" ", "") == "PKDS":
+        return "PK DS"
+    return code
+
+
+def _fmt_pct_nl(dec_val):
+    """Formatteert bv. 0.532 -> '53,2' en 0.55 -> '55' (exact Nicks Excel-notatie)."""
+    v = round(float(dec_val) * 100.0, 2)
+    if abs(v - round(v)) < 1e-6:
+        return str(int(round(v)))
+    return f"{v:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+
+
+def _read_ooxml_sheet_rows(z, sheet_target, ss):
+    """Leest alle rijen uit een OOXML worksheet als {row_idx: {col_letter: str_value}}."""
+    ns = {"main": NS_MAIN}
+    sh_xml = ET.fromstring(z.read(sheet_target))
+    rows_out = {}
+    for r in sh_xml.findall(".//main:row", ns):
+        if str(r.attrib.get("hidden", "")).strip().lower() in ("1", "true"):
+            continue
+        r_idx = int(r.attrib.get("r", "0"))
+        row_vals = {}
+        seq_col = 1
+        for c in r.findall("main:c", ns):
+            ref = c.attrib.get("r", "")
+            col, _ = split_cell_ref(ref)
+            if not col:
+                col = idx_to_col(seq_col)
+            seq_col = col_to_idx(col) + 1
+            ctype = c.attrib.get("t")
+            v_el = c.find("main:v", ns)
+            is_t = c.find(".//main:t", ns)
+            if ctype == "s" and v_el is not None and v_el.text and v_el.text.isdigit():
+                idx_s = int(v_el.text)
+                val = ss[idx_s] if 0 <= idx_s < len(ss) else ""
+            elif ctype == "inlineStr" and is_t is not None:
+                val = "".join(t.text or "" for t in c.findall(".//main:t", ns))
+            elif v_el is not None and v_el.text is not None:
+                val = v_el.text
+            elif is_t is not None and is_t.text is not None:
+                val = is_t.text
+            else:
+                val = ""
+            s_val = str(val).strip()
+            if s_val != "":
+                row_vals[col] = s_val
+        if row_vals:
+            rows_out[r_idx] = row_vals
+    return rows_out
+
+
+def _parse_5tab_klantenconfig_from_zip(z, ss, sheet_entries):
+    """
+    Leest Nicks nieuwe 5-tab Master Klantenconfiguratie in:
+      CATEGORIE ROOD, CATEGORIE BLAUW, SPECIALS, INACTIEF, SPORADISCH
+    """
+    sheet_group_map = {
+        "CATEGORIE ROOD": ("STANDAARD_ROOD", True),
+        "CATEGORIE BLAUW": ("CATEGORIE_BLAUW", True),
+        "SPECIALS": ("SPECIALS", True),
+        "INACTIEF": ("INACTIEF", False),
+        "SPORADISCH": ("SPORADISCH", False),
+    }
+    customers = []
+    seq_nr = 1
+
+    for sh_name, sh_target in sheet_entries:
+        sh_upper = sh_name.strip().upper()
+        matched_key = None
+        for key in sheet_group_map:
+            if sh_upper == key or key in sh_upper:
+                matched_key = key
+                break
+        if not matched_key:
+            continue
+
+        base_group, is_active = sheet_group_map[matched_key]
+        rows_map = _read_ooxml_sheet_rows(z, sh_target, ss)
+        if not rows_map:
+            continue
+
+        # Zoek de kolomkoppen-rij (standaard rij 3, met 'Klantnaam' of 'tabblad zichtbaar')
+        hdr_row_idx = 3
+        for cand_r in (3, 2, 1, 4):
+            joined = " ".join(rows_map.get(cand_r, {}).values()).lower()
+            if "klantnaam" in joined or "tabblad zichtbaar" in joined:
+                hdr_row_idx = cand_r
+                break
+        hdr_cells = rows_map.get(hdr_row_idx, {})
+
+        col_klantnr = "A"
+        col_klantnaam = "B"
+        tab_cols = []  # [(col_letter, tab_code)]
+        col_rp = None
+        col_toebeh_pal = None
+        col_vpi = None
+        col_vpu = None
+        col_meha = None
+        col_band = None
+        col_bph = None
+        col_poorten = None
+        col_ral7016 = None
+        col_taal = None
+        col_contact = None
+        col_mail = None
+        col_todo = None
+        col_aanspr = None
+
+        for col_let, h_txt in sorted(hdr_cells.items(), key=lambda kv: col_to_idx(kv[0])):
+            hl = h_txt.lower().strip()
+            tab_code = _extract_tab_code_from_header(h_txt)
+            if tab_code:
+                tab_cols.append((col_let, tab_code))
+            elif "klantnr" in hl:
+                col_klantnr = col_let
+            elif "klantnaam" in hl:
+                col_klantnaam = col_let
+            elif "korting" in hl and "rp" in hl:
+                col_rp = col_let
+            elif "palletprijzen" in hl and "toebeh" in hl:
+                col_toebeh_pal = col_let
+            elif "korting" in hl and "vpi" in hl:
+                col_vpi = col_let
+            elif "speciale prijzen vpu" in hl or ("vpu" in hl and "specia" in hl):
+                col_vpu = col_let
+            elif "meha" in hl:
+                col_meha = col_let
+            elif "korting" in hl and "band" in hl:
+                col_band = col_let
+            elif "korting" in hl and "bph" in hl:
+                col_bph = col_let
+            elif "korting" in hl and ("ep" in hl or "poort" in hl):
+                col_poorten = col_let
+            elif "7016" in hl:
+                col_ral7016 = col_let
+            elif hl == "taal" or "taal" in hl:
+                col_taal = col_let
+            elif "mailadres" in hl or "e-mail" in hl:
+                col_mail = col_let
+            elif "contactpers" in hl:
+                col_contact = col_let
+            elif "to do" in hl or "todo" in hl or "opmerking" in hl:
+                col_todo = col_let
+            elif "aanspreking" in hl:
+                col_aanspr = col_let
+
+        cur_group = base_group
+        cur_active = is_active
+
+        for r_idx in sorted(k for k in rows_map.keys() if k > hdr_row_idx):
+            rv = rows_map[r_idx]
+            klantnaam_raw = rv.get(col_klantnaam, "").strip()
+            klantnr = rv.get(col_klantnr, "").strip()
+            if not klantnaam_raw and not klantnr:
+                continue
+
+            if "NIET MEER ACTIEF" in klantnaam_raw.upper() and not klantnr:
+                cur_group = "STOPGEZET"
+                cur_active = False
+                continue
+
+            klantnaam = klantnaam_raw
+            if any(c["klantnaam"] == klantnaam for c in customers):
+                klantnaam = f"{klantnaam} ({cur_group})"
+
+            def _is_marked(c_let):
+                if not c_let:
+                    return False
+                v = rv.get(c_let, "").strip().upper()
+                return v not in ("", "-", "NEE", "NO", "0", "FALSE")
+
+            tabs = [t_code for c_let, t_code in tab_cols if _is_marked(c_let)]
+            if not tabs:
+                tabs = [t[0] for t in STANDARD_TABS_META]
+
+            rp_disc, rp_note = parse_rp_discount(rv.get(col_rp)) if col_rp else (0.0, "")
+            vpi_disc, vpi_note = parse_rp_discount(rv.get(col_vpi)) if col_vpi else (0.0, "")
+
+            band_raw = rv.get(col_band, "") if col_band else ""
+            if band_raw:
+                band_info = parse_band_discount(band_raw)
+            else:
+                band_info = {"stuk_pct": 0.0, "pallet_pct": 0.0, "op_aanvraag": False, "raw": ""}
+
+            bph_raw = rv.get(col_bph, "") if col_bph else ""
+            bph_pct = parse_band_discount(bph_raw)["pallet_pct"] if bph_raw else 0.0
+
+            ep_raw = rv.get(col_poorten, "") if col_poorten else ""
+            ep_1, ep_10, _ = parse_ep_dp_discount(ep_raw)
+
+            meha_mode = "STANDAARD"
+            if col_meha:
+                mv = rv.get(col_meha, "").strip().upper()
+                if mv in ("LENAERS", "LMDP"):
+                    meha_mode = mv
+                elif mv in ("X", "JA", "1", "TRUE"):
+                    if "LENAERS" in klantnaam.upper():
+                        meha_mode = "LENAERS"
+                    elif "DE PRIL" in klantnaam.upper() or "LM" in klantnaam.upper():
+                        meha_mode = "LMDP"
+                    else:
+                        meha_mode = "LENAERS"
+
+            taal_raw = rv.get(col_taal, "").strip().upper() if col_taal else ""
+            if taal_raw in ("NL", "FR"):
+                lang = taal_raw
+            else:
+                lang = "FR" if klantnaam.upper() in KNOWN_FRENCH_CLIENTS else "NL"
+
+            contact = rv.get(col_contact, "").strip() if col_contact else ""
+            email_addr = rv.get(col_mail, "").strip() if col_mail else ""
+            todo_txt = rv.get(col_todo, "").strip() if col_todo else ""
+            custom_aanspr = rv.get(col_aanspr, "").strip() if col_aanspr else ""
+            aanspr = "\n".join(p.strip() for p in custom_aanspr.split("/") if p.strip()) if custom_aanspr else ""
+
+            cid = f"C{seq_nr:03d}"
+            cust_obj = {
+                "id": cid,
+                "row_nr": seq_nr,
+                "actief": cur_active,
+                "groep": cur_group,
+                "klantnr": klantnr,
+                "klantnaam": klantnaam,
+                "taal": lang,
+                "contactpersoon": contact,
+                "email": email_addr,
+                "aanspreking": aanspr,
+                "korting_rp": rp_disc,
+                "korting_rp_note": rp_note,
+                "korting_vpi": vpi_disc,
+                "korting_vpi_note": vpi_note,
+                "korting_band_stuk": band_info["stuk_pct"],
+                "korting_band_pallet": band_info["pallet_pct"],
+                "band_op_aanvraag": band_info["op_aanvraag"],
+                "korting_bph_pallet": bph_pct,
+                "korting_ep_lt10": ep_1,
+                "korting_ep_ge10": ep_10,
+                "korting_ep_raw": ep_raw,
+                "toeslag_op": 0.05,
+                "toebeh_palletprijzen": _is_marked(col_toebeh_pal),
+                "special_vpu": _is_marked(col_vpu),
+                "meha_mode": meha_mode,
+                "pk_apart": any(t in tabs for t in ("PK", "PK DS", "PP SETS", "SLOTEN")),
+                "special_pres": "RP PRES" in tabs,
+                "special_verpakt": any(t in tabs for t in ("RP V 2", "RP V 30", "RP VP 1", "RP VERPAKT")),
+                "special_vpb": "VPB" in tabs,
+                "special_schets": "RP SCHETS" in tabs,
+                "geen_meerkost_7016": _is_marked(col_ral7016),
+                "todo_verkoop": todo_txt,
+                "opmerking": todo_txt,
+                "tabbladen": tabs,
+            }
+            if not cust_obj["aanspreking"]:
+                cust_obj["aanspreking"] = format_smart_greeting(cust_obj)
+            customers.append(cust_obj)
+            seq_nr += 1
+
+    return customers
+
+
 def read_master_klantenconfig_excel(xlsx_path=MASTER_EXCEL_PATH):
     """
-    Leest wijzigingen die Nick rechtstreeks in Excel in 00_MASTER_KLANTENCONFIG.xlsx heeft gedaan
-    (zoals de kolom 'Aanspreking Mail', 'E-mailadres', 'Contactpersoon' of kortingen) terug in!
+    Leest het oude 1-tab formaat van 00_MASTER_KLANTENCONFIG.xlsx in (backwards compatibility).
+    Geeft None terug wanneer het bestand Nicks nieuwe 5-tab formaat is.
     """
     if not os.path.exists(xlsx_path):
         return None
@@ -767,46 +1151,57 @@ def read_master_klantenconfig_excel(xlsx_path=MASTER_EXCEL_PATH):
         wb_xml = ET.fromstring(z.read("xl/workbook.xml"))
         rels_xml = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
         rid_to_target = {rel.attrib["Id"]: rel.attrib["Target"] for rel in rels_xml}
-        first_sh = wb_xml.find(".//main:sheet", ns)
-        if first_sh is None:
+        sheet_els = wb_xml.findall(".//main:sheet", ns)
+        if not sheet_els:
             return None
+        sheet_names_up = {sh.attrib.get("name", "").strip().upper() for sh in sheet_els}
+        if any(k in sheet_names_up for k in ("CATEGORIE ROOD", "CATEGORIE BLAUW", "SPECIALS")):
+            return None
+        first_sh = sheet_els[0]
         rid = first_sh.attrib.get(f"{{{NS_REL}}}id")
         target = "xl/" + rid_to_target[rid].lstrip("/")
-        sh_xml = ET.fromstring(z.read(target))
-
+        rows_map = _read_ooxml_sheet_rows(z, target, ss)
+        if 1 not in rows_map:
+            return None
+        headers = {v: k for k, v in rows_map[1].items() if v}
+        if "ID" not in headers and "Actieve Tabbladen" not in headers:
+            return None
         rows_by_id = {}
-        headers = {}
-        for r in sh_xml.findall(".//main:row", ns):
-            r_idx = int(r.attrib.get("r", "0"))
-            row_vals = {}
-            for c in r.findall("main:c", ns):
-                col, _ = split_cell_ref(c.attrib.get("r", ""))
-                ctype = c.attrib.get("t")
-                v_el = c.find("main:v", ns)
-                is_t = c.find(".//main:t", ns)
-                if ctype == "s" and v_el is not None and v_el.text and v_el.text.isdigit():
-                    val = ss[int(v_el.text)]
-                elif is_t is not None and is_t.text is not None:
-                    val = is_t.text
-                elif v_el is not None and v_el.text is not None:
-                    val = v_el.text
-                else:
-                    val = ""
-                row_vals[col] = str(val).strip()
-            if r_idx == 1:
-                headers = {v: k for k, v in row_vals.items() if v}
-            else:
-                cid = row_vals.get(headers.get("ID", "A"), "")
-                if cid:
-                    rows_by_id[cid] = (headers, row_vals)
+        for r_idx in sorted(k for k in rows_map.keys() if k > 1):
+            rv = rows_map[r_idx]
+            cid = rv.get(headers.get("ID", "A"), "")
+            if cid:
+                rows_by_id[cid] = (headers, rv)
         return rows_by_id
 
 
 def parse_master_klantenconfig_complete(xlsx_path=MASTER_EXCEL_PATH):
     """
-    Reconstrueert de volledige klantenlijst rechtstreeks vanuit 00_MASTER_KLANTENCONFIG.xlsx.
-    Werkt ook op een verse installatie waar data/klanten_config.json nog niet bestaat!
+    Reconstrueert de volledige klantenlijst rechtstreeks vanuit 00_MASTER_KLANTENCONFIG.xlsx
+    (ondersteunt zowel Nicks nieuwe 5-tab formaat als het eerdere 1-tab formaat).
     """
+    if not os.path.exists(xlsx_path):
+        return []
+    ns = {"main": NS_MAIN}
+    with zipfile.ZipFile(xlsx_path, "r") as z:
+        ss = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            ss_xml = ET.fromstring(z.read("xl/sharedStrings.xml"))
+            for si in ss_xml.findall(".//main:si", ns):
+                ss.append("".join(t.text or "" for t in si.findall(".//main:t", ns)))
+        wb_xml = ET.fromstring(z.read("xl/workbook.xml"))
+        rels_xml = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+        rid_to_target = {rel.attrib["Id"]: rel.attrib["Target"] for rel in rels_xml}
+        sheet_entries = [
+            (sh.attrib.get("name", ""), "xl/" + rid_to_target[sh.attrib.get(f"{{{NS_REL}}}id", "")].lstrip("/"))
+            for sh in wb_xml.findall(".//main:sheet", ns)
+            if sh.attrib.get(f"{{{NS_REL}}}id", "") in rid_to_target
+        ]
+        sheet_names_up = {n.strip().upper() for n, _ in sheet_entries}
+        if any(k in sheet_names_up for k in ("CATEGORIE ROOD", "CATEGORIE BLAUW", "SPECIALS")):
+            return _parse_5tab_klantenconfig_from_zip(z, ss, sheet_entries)
+
+    # Fallback: eerder 1-tab Studio formaat
     rows_by_id = read_master_klantenconfig_excel(xlsx_path)
     if not rows_by_id:
         return []
@@ -832,6 +1227,7 @@ def parse_master_klantenconfig_complete(xlsx_path=MASTER_EXCEL_PATH):
 
         m = re.search(r"\d+", cid)
         row_nr = int(m.group(0)) if m else idx
+        opm = g("Speciale Opmerkingen", "")
 
         cust = {
             "id": cid,
@@ -847,12 +1243,14 @@ def parse_master_klantenconfig_complete(xlsx_path=MASTER_EXCEL_PATH):
             "korting_rp": gf("% Korting RP/SP", 0.0),
             "korting_rp_note": "",
             "korting_vpi": gf("% Korting VPI", 0.0),
+            "korting_vpi_note": "",
             "korting_band_stuk": gf("% Korting Band (1st)", 0.0),
             "korting_band_pallet": gf("% Korting Band (Pallet)", 0.05),
             "band_op_aanvraag": g("Band Op Aanvraag", "NEE").upper() == "JA",
             "korting_bph_pallet": gf("% Korting BPH (Pallet)", 0.05),
             "korting_ep_lt10": gf("% Korting Poorten (<10)", 0.0),
             "korting_ep_ge10": gf("% Korting Poorten (>=10)", 0.0),
+            "korting_ep_raw": "",
             "toeslag_op": gf("% Toeslag Los (OP)", 0.05),
             "toebeh_palletprijzen": g("Toebeh. Palletprijzen", "NEE").upper() == "JA",
             "special_vpu": g("Speciale VPU Tabel", "NEE").upper() == "JA",
@@ -863,7 +1261,8 @@ def parse_master_klantenconfig_complete(xlsx_path=MASTER_EXCEL_PATH):
             "special_vpb": g("Speciale VPB", "NEE").upper() == "JA",
             "special_schets": g("Speciale RP SCHETS", "NEE").upper() == "JA",
             "geen_meerkost_7016": g("Geen Meerkost RAL 7016", "NEE").upper() == "JA",
-            "opmerking": g("Speciale Opmerkingen", ""),
+            "todo_verkoop": opm,
+            "opmerking": opm,
             "tabbladen": tabs,
         }
         if not cust["aanspreking"]:
@@ -872,32 +1271,97 @@ def parse_master_klantenconfig_complete(xlsx_path=MASTER_EXCEL_PATH):
     return customers
 
 
+def inspect_bron_preflight(bron_path):
+    """
+    Snelle 0-dependency preflight-scan van de actieve Prijsberekening-bronfile:
+    telt tabbladen, spoort #VALUE!/formulefouten op en telt 'Nog aanmaken'-artikelen.
+    """
+    if not bron_path or not os.path.exists(bron_path):
+        return {"sheet_count": 0, "error_cells": [], "nog_aanmaken_count": 0}
+    try:
+        with zipfile.ZipFile(bron_path, "r") as z:
+            ssm = SharedStringsManager(z.read("xl/sharedStrings.xml"))
+            wb_root = ET.fromstring(z.read("xl/workbook.xml"))
+            rels_root = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+            rid_to_target = {rel.attrib["Id"]: rel.attrib["Target"] for rel in rels_root}
+            sheets = [
+                (sh.attrib.get("name", ""), "xl/" + rid_to_target[sh.attrib.get(f"{{{NS_REL}}}id", "")].lstrip("/"))
+                for sh in wb_root.findall(f".//{{{NS_MAIN}}}sheet")
+                if sh.attrib.get(f"{{{NS_REL}}}id", "") in rid_to_target
+            ]
+            error_rows_seen = set()
+            error_cells = []
+            nog_aanmaken_count = 0
+            for sh_name, target in sheets:
+                if sh_name == "Welkom" or target not in z.namelist():
+                    continue
+                sh_root = ET.fromstring(z.read(target))
+                rmap = build_row_map(sh_root)
+                for r_idx in sorted(rmap.keys()):
+                    if r_idx < 7:
+                        continue
+                    _, cmap = rmap[r_idx]
+                    art_col = "B" if sh_name in ("VDM GP", "VLP GP") else "A"
+                    oms_col = "D" if sh_name in ("VDM GP", "VLP GP") else "C"
+                    art_val = str(get_cell_val(cmap.get(art_col), ssm) or "").strip()
+                    oms_val = str(get_cell_val(cmap.get(oms_col), ssm) or "").strip()
+                    if "aanmaken" in art_val.lower():
+                        nog_aanmaken_count += 1
+                    for col_k, c_el in cmap.items():
+                        v_txt = str(get_cell_val(c_el, ssm) or "").strip()
+                        if c_el.attrib.get("t") == "e" or v_txt.startswith(("#VALUE!", "#REF!", "#NAME?", "#DIV/0!", "#N/A")):
+                            rk = (sh_name, r_idx)
+                            if rk not in error_rows_seen:
+                                error_rows_seen.add(rk)
+                                error_cells.append({
+                                    "sheet": sh_name,
+                                    "row": r_idx,
+                                    "cell": f"{col_k}{r_idx}",
+                                    "omschrijving": oms_val or art_val,
+                                    "error": v_txt or "#ERROR!",
+                                })
+            return {
+                "sheet_count": len(sheets),
+                "error_cells": error_cells,
+                "nog_aanmaken_count": nog_aanmaken_count,
+            }
+    except Exception:
+        return {"sheet_count": 0, "error_cells": [], "nog_aanmaken_count": 0}
+
+
 def get_files_status():
-    """Controleert of de 2 verplichte gevoelige Excel-bestanden aanwezig zijn."""
+    """Controleert of de 2 verplichte gevoelige Excel-bestanden aanwezig zijn + preflight-status."""
     settings = load_campaign_settings()
     os.makedirs(RAW_DIR, exist_ok=True)
     bron_nl_name = settings.get("bron_nl", "Art. Prijzen_BRON_20260601.xlsx")
     bron_fr_name = settings.get("bron_fr", "")
     bron_nl_path = os.path.join(RAW_DIR, bron_nl_name)
 
-    # Als de exacte bestandsnaam niet bestaat maar er staat wel een andere *BRON*.xlsx in _raw, pak die
+    # Als de exacte bestandsnaam niet bestaat maar er staat wel een andere *BRON*.xlsx in confidential/, pak de recentste
     if not os.path.exists(bron_nl_path):
-        raw_files = sorted(f for f in os.listdir(RAW_DIR) if f.endswith(".xlsx") and "BRON" in f.upper() and "FRANS" not in f.upper())
+        raw_files = sorted(
+            f for f in os.listdir(RAW_DIR)
+            if f.endswith(".xlsx") and "BRON" in f.upper() and "FRANS" not in f.upper() and not f.startswith("~$")
+        )
         if raw_files:
-            bron_nl_name = raw_files[0]
+            bron_nl_name = raw_files[-1]
             bron_nl_path = os.path.join(RAW_DIR, bron_nl_name)
             settings["bron_nl"] = bron_nl_name
             save_campaign_settings(settings)
 
-    raw_fr_files = sorted(f for f in os.listdir(RAW_DIR) if f.endswith(".xlsx") and "FRANS" in f.upper())
+    raw_fr_files = sorted(
+        f for f in os.listdir(RAW_DIR)
+        if f.endswith(".xlsx") and "FRANS" in f.upper() and not f.startswith("~$")
+    )
     if raw_fr_files and (not bron_fr_name or not os.path.exists(os.path.join(RAW_DIR, bron_fr_name))):
-        bron_fr_name = raw_fr_files[0]
+        bron_fr_name = raw_fr_files[-1]
         settings["bron_fr"] = bron_fr_name
         save_campaign_settings(settings)
 
     has_bron_nl = os.path.exists(bron_nl_path)
     has_bron_fr = bool(bron_fr_name and os.path.exists(os.path.join(RAW_DIR, bron_fr_name)) and "FRANS" in bron_fr_name.upper())
     has_master_config = os.path.exists(MASTER_EXCEL_PATH) or os.path.exists(CONFIG_JSON_PATH)
+    preflight = inspect_bron_preflight(bron_nl_path) if has_bron_nl else {"sheet_count": 0, "error_cells": [], "nog_aanmaken_count": 0}
 
     return {
         "has_bron_nl": has_bron_nl,
@@ -907,6 +1371,7 @@ def get_files_status():
         "has_master_config": has_master_config,
         "master_config_name": os.path.basename(MASTER_EXCEL_PATH) if os.path.exists(MASTER_EXCEL_PATH) else None,
         "ready": has_bron_nl and has_master_config,
+        "preflight": preflight,
     }
 
 
@@ -929,8 +1394,18 @@ def load_config_json(path=CONFIG_JSON_PATH):
     changed = False
     if os.path.exists(MASTER_EXCEL_PATH) and os.path.getmtime(MASTER_EXCEL_PATH) > os.path.getmtime(path) + 1:
         try:
-            customers = parse_master_klantenconfig_complete(MASTER_EXCEL_PATH)
-            changed = True
+            fresh = parse_master_klantenconfig_complete(MASTER_EXCEL_PATH)
+            if fresh:
+                # Behoud handmatig aangepaste mail-aansprekingen als contactpersoon gelijk bleef
+                old_by_key = {(c.get("klantnr"), c.get("klantnaam")): c for c in customers}
+                for fc in fresh:
+                    prev = old_by_key.get((fc.get("klantnr"), fc.get("klantnaam")))
+                    if prev and prev.get("contactpersoon") == fc.get("contactpersoon") and prev.get("aanspreking"):
+                        auto_prev = format_smart_greeting({**prev, "aanspreking": ""})
+                        if prev["aanspreking"] != auto_prev and ";" not in prev["aanspreking"]:
+                            fc["aanspreking"] = prev["aanspreking"]
+                customers = fresh
+                changed = True
         except Exception:
             pass
 
@@ -938,7 +1413,10 @@ def load_config_json(path=CONFIG_JSON_PATH):
         if "contactpersoon" not in c:
             c["contactpersoon"] = "Anja en Mario" if "ANMABETON" in c["klantnaam"].upper() else ""
             changed = True
-        if c.get("aanspreking", "").strip().lower() in ("", "beste,", "bonjour,"):
+        if "todo_verkoop" not in c:
+            c["todo_verkoop"] = c.get("opmerking", "")
+            changed = True
+        if c.get("aanspreking", "").strip().lower() in ("", "beste,", "bonjour,") or ";" in c.get("aanspreking", ""):
             c["aanspreking"] = format_smart_greeting(c)
             changed = True
     if changed and customers:
@@ -1019,6 +1497,7 @@ def build_clean_xlsx_from_rows(sheets_data, out_path):
             '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1"/>'
             '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>'
             "</cellXfs>"
+            '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
             "</styleSheet>"
         )
         z.writestr("xl/styles.xml", styles_xml)
@@ -1060,77 +1539,296 @@ def build_clean_xlsx_from_rows(sheets_data, out_path):
 
 
 def generate_master_klantenconfig_excel(customers=None, out_path=MASTER_EXCEL_PATH):
+    """
+    Schrijft 00_MASTER_KLANTENCONFIG.xlsx weg in Nicks eigen 5-tab opbouw:
+      1. CATEGORIE ROOD
+      2. CATEGORIE BLAUW
+      3. SPECIALS
+      4. INACTIEF (incl. scheidingsrij 'NIET MEER ACTIEF of stopzetting activiteiten')
+      5. SPORADISCH
+    met sectiekoppen op rij 2, alle 47 kolomkoppen op rij 3, en bevroren koppen vanaf rij 4.
+    """
     if customers is None:
         customers = load_config_json()
 
-    headers = [
-        "ID",
-        "Actief",
-        "Groep",
-        "Klantnr (Dynamics F&O)",
-        "Klantnaam",
-        "Taal",
-        "Contactpersoon (Voornaam)",
-        "E-mailadres",
-        "Aanspreking Mail",
-        "% Korting RP/SP",
-        "% Korting VPI",
-        "% Korting Band (1st)",
-        "% Korting Band (Pallet)",
-        "Band Op Aanvraag",
-        "% Korting BPH (Pallet)",
-        "% Korting Poorten (<10)",
-        "% Korting Poorten (>=10)",
-        "% Toeslag Los (OP)",
-        "Toebeh. Palletprijzen",
-        "Speciale VPU Tabel",
-        "MEHA Prijskolom",
-        "PK/PP/Sloten Apart",
-        "Speciale RP PRES",
-        "Speciale RP VERPAKT",
-        "Speciale VPB",
-        "Speciale RP SCHETS",
-        "Geen Meerkost RAL 7016",
-        "Aantal Tabbladen",
-        "Actieve Tabbladen",
-        "Speciale Opmerkingen",
-    ]
-    rows = [headers]
-    for c in customers:
-        rows.append([
-            c["id"],
-            "JA" if c["actief"] else "NEE",
-            c["groep"],
-            c["klantnr"],
-            c["klantnaam"],
-            c["taal"],
-            c.get("contactpersoon", ""),
-            c["email"],
-            c["aanspreking"].replace("\n", " / "),
-            round(c["korting_rp"] * 100, 2),
-            round(c["korting_vpi"] * 100, 2),
-            round(c["korting_band_stuk"] * 100, 2),
-            round(c["korting_band_pallet"] * 100, 2),
-            "JA" if c["band_op_aanvraag"] else "NEE",
-            round(c["korting_bph_pallet"] * 100, 2),
-            round(c["korting_ep_lt10"] * 100, 2),
-            round(c["korting_ep_ge10"] * 100, 2),
-            round(c["toeslag_op"] * 100, 2),
-            "JA" if c["toebeh_palletprijzen"] else "NEE",
-            "JA" if c["special_vpu"] else "NEE",
-            c["meha_mode"],
-            "JA" if c["pk_apart"] else "NEE",
-            "JA" if c["special_pres"] else "NEE",
-            "JA" if c["special_verpakt"] else "NEE",
-            "JA" if c["special_vpb"] else "NEE",
-            "JA" if c["special_schets"] else "NEE",
-            "JA" if c["geen_meerkost_7016"] else "NEE",
-            len(c["tabbladen"]),
-            ", ".join(c["tabbladen"]),
-            c["opmerking"],
-        ])
+    row2 = [""] * 47
+    row2[0] = "Klantgegevens"
+    row2[2] = "Tabbladen prijslijst"
+    row2[34] = "Kortingen en voorwaarden"
+    row2[43] = "Contactgegevens klant"
+    row2[46] = "TO DO VERKOOP"
 
-    build_clean_xlsx_from_rows([("Klantenconfiguratie", rows)], out_path)
+    row3 = [
+        "Klantnr.",
+        "Klantnaam",
+        *[lbl for _, lbl in MASTER_5TAB_TAB_COLUMNS],
+        "% Korting op tabladen RP ; RP V 2 ; RP V 30 ; SP ; RP VP 1",
+        "Palletprijzen zichtbaar in tabblad TOEBEH",
+        "% Korting VPI, VPZ",
+        "Speciale prijzen VPU",
+        "Speciale voorwaarde MEHA-paal",
+        "% Korting op tabblad VDM BAND (volle palletten)",
+        "% Korting op tabblad BPH (volle palletten)",
+        "% Korting op tabblad EP ; DP ; EPDS ; DPDS ; PK ; PKDS ; PP SETS ; SLOTEN",
+        "RAL 7016 dezelfde prijs als RAL 9005",
+        "Taal",
+        "Contactpersonen (voornaam; achternaam)",
+        "Mailadres contactpersoon",
+        "TO DO VERKOOP",
+    ]
+
+    def _customer_to_5tab_row(c):
+        clean_naam = re.sub(
+            r"\s*\((?:STANDAARD_ROOD|CATEGORIE_BLAUW|SPECIALS|INACTIEF|SPORADISCH|STOPGEZET)\)\s*$",
+            "",
+            c.get("klantnaam", ""),
+        )
+        active_tabs = set(c.get("tabbladen") or [])
+        tab_marks = ["X" if code in active_tabs else "" for code, _ in MASTER_5TAB_TAB_COLUMNS]
+
+        rp_note = str(c.get("korting_rp_note") or "").strip()
+        if "blauwe lijst" in rp_note.lower() and "%" in rp_note:
+            rp_cell = rp_note
+        elif c.get("korting_rp", 0.0) != 0 or c.get("actief"):
+            rp_cell = round(float(c.get("korting_rp", 0.0)) * 100.0, 2)
+        else:
+            rp_cell = ""
+
+        vpi_note = str(c.get("korting_vpi_note") or "").strip()
+        if "blauwe lijst" in vpi_note.lower() and "%" in vpi_note:
+            vpi_cell = vpi_note
+        elif c.get("korting_vpi", 0.0) != 0 or (c.get("actief") and c.get("groep") in ("STANDAARD_ROOD", "CATEGORIE_BLAUW")):
+            vpi_cell = round(float(c.get("korting_vpi", 0.0)) * 100.0, 2)
+        else:
+            vpi_cell = ""
+
+        if c.get("band_op_aanvraag"):
+            band_cell = "Op aanvraag"
+        elif c.get("korting_band_stuk", 0.0) > 0:
+            band_cell = f"(1){_fmt_pct_nl(c['korting_band_stuk'])} - (VP){_fmt_pct_nl(c['korting_band_pallet'])}"
+        elif c.get("korting_band_pallet", 0.0) > 0:
+            band_cell = f"(VP) {_fmt_pct_nl(c['korting_band_pallet'])}"
+        else:
+            band_cell = ""
+
+        bph_val = c.get("korting_bph_pallet", 0.0)
+        bph_cell = f"(VP) {_fmt_pct_nl(bph_val)}" if bph_val > 0 else ""
+
+        ep_raw = str(c.get("korting_ep_raw") or "").strip()
+        d1 = float(c.get("korting_ep_lt10", 0.0))
+        d10 = float(c.get("korting_ep_ge10", 0.0))
+        if ep_raw.upper().startswith("DS "):
+            ep_cell = ep_raw
+        elif d1 == 0.0 and d10 == 0.0:
+            ep_cell = ""
+        elif abs(d1 - d10) < 1e-6:
+            ep_cell = round(d1 * 100.0, 2)
+        else:
+            ep_cell = f"(1){_fmt_pct_nl(d1)} - (10){_fmt_pct_nl(d10)}"
+
+        todo_val = c.get("todo_verkoop")
+        if todo_val is None:
+            todo_val = c.get("opmerking", "")
+
+        return [
+            c.get("klantnr", ""),
+            clean_naam,
+            *tab_marks,
+            rp_cell,
+            "X" if c.get("toebeh_palletprijzen") else "",
+            vpi_cell,
+            "X" if c.get("special_vpu") else "",
+            "X" if c.get("meha_mode") in ("LENAERS", "LMDP") else "",
+            band_cell,
+            bph_cell,
+            ep_cell,
+            "X" if c.get("geen_meerkost_7016") else "",
+            c.get("taal", "NL"),
+            c.get("contactpersoon", ""),
+            c.get("email", ""),
+            todo_val or "",
+        ]
+
+    rood_rows = [_customer_to_5tab_row(c) for c in customers if c.get("groep") == "STANDAARD_ROOD"]
+    blauw_rows = [_customer_to_5tab_row(c) for c in customers if c.get("groep") == "CATEGORIE_BLAUW"]
+    spec_rows = [_customer_to_5tab_row(c) for c in customers if c.get("groep") == "SPECIALS"]
+    inact_only = [_customer_to_5tab_row(c) for c in customers if c.get("groep") == "INACTIEF"]
+    stop_only = [_customer_to_5tab_row(c) for c in customers if c.get("groep") == "STOPGEZET"]
+    inact_rows = list(inact_only)
+    if stop_only:
+        sep = [""] * 47
+        sep[1] = "NIET MEER ACTIEF of stopzetting activiteiten"
+        inact_rows.append(sep)
+        inact_rows.extend(stop_only)
+    spor_rows = [
+        _customer_to_5tab_row(c)
+        for c in customers
+        if c.get("groep") not in ("STANDAARD_ROOD", "CATEGORIE_BLAUW", "SPECIALS", "INACTIEF", "STOPGEZET")
+    ]
+
+    tab_specs = [
+        ("CATEGORIE ROOD", "CATEGORIE ROOD", "FFC00000", rood_rows),
+        ("CATEGORIE BLAUW", "CATEGORIE BLAUW", "FF1F4E78", blauw_rows),
+        ("SPECIALS", "SPECIALS", "FF7030A0", spec_rows),
+        ("INACTIEF", "INACTIEVE KLANTEN", "FF595959", inact_rows),
+        ("SPORADISCH", "SPORADISCHE KLANT", "FFBF8F00", spor_rows),
+    ]
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as z:
+        ct_parts = [
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
+            '<Default Extension="xml" ContentType="application/xml"/>',
+            '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>',
+            '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>',
+        ]
+        for idx in range(1, len(tab_specs) + 1):
+            ct_parts.append(
+                f'<Override PartName="/xl/worksheets/sheet{idx}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+            )
+        ct_parts.append("</Types>")
+        z.writestr("[Content_Types].xml", "".join(ct_parts))
+
+        z.writestr(
+            "_rels/.rels",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            "</Relationships>",
+        )
+
+        wb_sheets = []
+        wb_rels = [
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
+        ]
+        for idx, (sh_name, _, _, _) in enumerate(tab_specs, start=1):
+            safe_name = sh_name.replace("&", "&amp;").replace('"', "&quot;")
+            wb_sheets.append(f'<sheet name="{safe_name}" sheetId="{idx}" r:id="rId{idx}"/>')
+            wb_rels.append(
+                f'<Relationship Id="rId{idx}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet{idx}.xml"/>'
+            )
+        wb_rels.append(
+            f'<Relationship Id="rId{len(tab_specs)+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        )
+        wb_rels.append("</Relationships>")
+        z.writestr("xl/_rels/workbook.xml.rels", "".join(wb_rels))
+
+        z.writestr(
+            "xl/workbook.xml",
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+            f'<sheets>{"".join(wb_sheets)}</sheets></workbook>',
+        )
+
+        # Cell styles: 0=data links, 1=data gecentreerd (X-vlaggen), 2=titel rij 1, 3=sectiekop rij 2, 4=kolomkop rij 3
+        styles_xml = (
+            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            '<fonts count="4">'
+            '<font><sz val="10"/><name val="Calibri"/></font>'
+            '<font><b/><sz val="10"/><color rgb="FF1E293B"/><name val="Calibri"/></font>'
+            '<font><b/><sz val="13"/><color rgb="FF0F172A"/><name val="Calibri"/></font>'
+            '<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
+            "</fonts>"
+            '<fills count="4">'
+            '<fill><patternFill patternType="none"/></fill>'
+            '<fill><patternFill patternType="gray125"/></fill>'
+            '<fill><patternFill patternType="solid"><fgColor rgb="FF1B5E20"/><bgColor indexed="64"/></patternFill></fill>'
+            '<fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/><bgColor indexed="64"/></patternFill></fill>'
+            "</fills>"
+            '<borders count="2">'
+            "<border><left/><right/><top/><bottom/><diagonal/></border>"
+            '<border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right>'
+            '<top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border>'
+            "</borders>"
+            '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+            '<cellXfs count="5">'
+            '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>'
+            '<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+            '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf>'
+            '<xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+            '<xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+            "</cellXfs>"
+            '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+            "</styleSheet>"
+        )
+        z.writestr("xl/styles.xml", styles_xml)
+
+        cols_xml = (
+            "<cols>"
+            '<col min="1" max="1" width="14" customWidth="1"/>'
+            '<col min="2" max="2" width="30" customWidth="1"/>'
+            '<col min="3" max="34" width="11" customWidth="1"/>'
+            '<col min="35" max="43" width="18" customWidth="1"/>'
+            '<col min="44" max="44" width="8" customWidth="1"/>'
+            '<col min="45" max="45" width="32" customWidth="1"/>'
+            '<col min="46" max="46" width="38" customWidth="1"/>'
+            '<col min="47" max="47" width="40" customWidth="1"/>'
+            "</cols>"
+        )
+        merges_xml = (
+            '<mergeCells count="4">'
+            '<mergeCell ref="A2:B2"/>'
+            '<mergeCell ref="C2:AH2"/>'
+            '<mergeCell ref="AI2:AQ2"/>'
+            '<mergeCell ref="AR2:AT2"/>'
+            "</mergeCells>"
+        )
+
+        for idx, (sh_name, title_txt, tab_rgb, data_rows) in enumerate(tab_specs, start=1):
+            row1 = [""] * 47
+            row1[0] = title_txt
+            all_rows = [row1, row2, row3, *data_rows]
+            row_xml_parts = []
+            for r_i, row_vals in enumerate(all_rows, start=1):
+                ht_attr = ' ht="24" customHeight="1"' if r_i in (1, 2) else (' ht="44" customHeight="1"' if r_i == 3 else "")
+                c_parts = []
+                for c_i, val in enumerate(row_vals, start=1):
+                    col_letter = idx_to_col(c_i)
+                    ref = f"{col_letter}{r_i}"
+                    if r_i == 1:
+                        s_idx = "2"
+                    elif r_i == 2:
+                        s_idx = "3"
+                    elif r_i == 3:
+                        s_idx = "4"
+                    elif 3 <= c_i <= 34 or c_i in (36, 38, 39, 43, 44):
+                        s_idx = "1"
+                    else:
+                        s_idx = "0"
+                    if val is None or val == "":
+                        c_parts.append(f'<c r="{ref}" s="{s_idx}"/>')
+                    elif isinstance(val, (int, float)) and not isinstance(val, bool):
+                        c_parts.append(f'<c r="{ref}" s="{s_idx}"><v>{val}</v></c>')
+                    else:
+                        txt = (
+                            str(val)
+                            .replace("&", "&amp;")
+                            .replace("<", "&lt;")
+                            .replace(">", "&gt;")
+                        )
+                        c_parts.append(f'<c r="{ref}" s="{s_idx}" t="inlineStr"><is><t>{txt}</t></is></c>')
+                row_xml_parts.append(f'<row r="{r_i}"{ht_attr}>{"".join(c_parts)}</row>')
+
+            last_row = max(3, len(all_rows))
+            ws_xml = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                f'<sheetPr><tabColor rgb="{tab_rgb}"/></sheetPr>'
+                '<sheetViews><sheetView workbookViewId="0">'
+                '<pane xSplit="2" ySplit="3" topLeftCell="C4" activePane="bottomRight" state="frozen"/>'
+                "</sheetView></sheetViews>"
+                f"{cols_xml}<sheetData>{''.join(row_xml_parts)}</sheetData>"
+                f'<autoFilter ref="A3:AU{last_row}"/>'
+                f"{merges_xml}"
+                "</worksheet>"
+            )
+            z.writestr(f"xl/worksheets/sheet{idx}.xml", ws_xml)
+
     return out_path
 
 
@@ -1426,6 +2124,7 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
 
     if sh_name == "RP":
         disc = customer["korting_rp"]
+        rp_bruto_map = rp_netto_map.setdefault("_bruto", {})
         if 7 in rmap and "I" in rmap[7][1]:
             set_cell_number(rmap[7][1]["I"], disc)
         for r_idx, (_, cmap) in rmap.items():
@@ -1435,6 +2134,34 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
                     netto = bruto - (bruto * disc)
                     set_cell_number(cmap["I"], netto)
                     rp_netto_map[r_idx] = netto
+                    rp_bruto_map[r_idx] = bruto
+
+    elif sh_name in ("RP V 2", "RP V 30", "RP VP 1"):
+        disc = customer["korting_rp"]
+        rp_bruto_map = rp_netto_map.get("_bruto", {})
+        if 7 in rmap and "J" in rmap[7][1]:
+            set_cell_number(rmap[7][1]["J"], disc)
+        for r_idx in sorted(k for k in rmap.keys() if k >= 9):
+            _, cmap = rmap[r_idx]
+            if "H" not in cmap or "J" not in cmap:
+                continue
+            bruto = None
+            f_h = cmap["H"].find(f"{{{NS_MAIN}}}f")
+            if f_h is not None and f_h.text:
+                m_ref = re.search(r"RP!H(\d+)", f_h.text, re.IGNORECASE)
+                if m_ref and int(m_ref.group(1)) in rp_bruto_map:
+                    bruto = rp_bruto_map[int(m_ref.group(1))]
+            if bruto is None:
+                bruto = get_cell_float(cmap["H"], ssm)
+            if bruto is None:
+                continue
+            verpak = get_cell_float(cmap.get("I"), ssm)
+            verpak_val = verpak if verpak is not None else 0.0
+            set_cell_number(cmap["H"], bruto)
+            if "I" in cmap and verpak is not None:
+                set_cell_number(cmap["I"], verpak_val)
+            netto = bruto * (1.0 - disc) + verpak_val
+            set_cell_number(cmap["J"], netto)
 
     elif sh_name == "SP":
         disc = customer["korting_rp"]
@@ -1447,11 +2174,23 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
                     set_cell_number(cmap["G"], bruto - (bruto * disc))
 
     elif sh_name == "RP PRES":
-        for r_idx in range(9, 22):
-            if r_idx in rmap and "F" in rmap[r_idx][1]:
+        for r_idx in sorted(k for k in rmap.keys() if k >= 9):
+            _, cmap = rmap[r_idx]
+            c_f = cmap.get("F")
+            if c_f is None:
+                continue
+            rp_row = None
+            surcharge = 0.33
+            f_el = c_f.find(f"{{{NS_MAIN}}}f")
+            if f_el is not None and f_el.text:
+                m_pres = re.search(r"RP!I(\d+)\s*\+\s*([0-9.,]+)", f_el.text, re.IGNORECASE)
+                if m_pres:
+                    rp_row = int(m_pres.group(1))
+                    surcharge = float(m_pres.group(2).replace(",", "."))
+            elif get_cell_float(c_f, ssm) is not None and str(get_cell_val(cmap.get("A"), ssm) or "").startswith("P"):
                 rp_row = r_idx + 6
-                if rp_row in rp_netto_map:
-                    set_cell_number(rmap[r_idx][1]["F"], rp_netto_map[rp_row] + 0.33)
+            if rp_row is not None and rp_row in rp_netto_map:
+                set_cell_number(c_f, rp_netto_map[rp_row] + surcharge)
 
     elif sh_name == "TOEBEH":
         if not customer["toebeh_palletprijzen"]:
@@ -1474,21 +2213,31 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
                         del cmap[col_extra]
             for mc in sh_root.findall(f".//{{{NS_MAIN}}}mergeCell"):
                 ref = mc.attrib.get("ref", "")
-                if ref.endswith("K203") or ref.endswith("K199") or ref.endswith("K200"):
-                    mc.set("ref", ref.replace(":K", ":I"))
+                if re.search(r":K\d+$", ref):
+                    mc.set("ref", re.sub(r":K(\d+)$", r":I\1", ref))
 
     elif sh_name in ("VPI", "VPZ", "VPUS"):
         price_col = "I" if sh_name == "VPUS" else "F"
-        vpi_disc = customer["korting_vpi"] if sh_name == "VPI" else 0.0
+        vpi_disc = customer["korting_vpi"] if sh_name in ("VPI", "VPZ") else 0.0
         sorted_rows = sorted(r for r in rmap.keys() if r >= 8)
+
+        def _norm_oms(val):
+            return re.sub(r"[\s*]+", " ", str(val or "").upper()).strip()
+
         for r_idx in sorted_rows:
             _, cmap = rmap[r_idx]
             cfg = str(get_cell_val(cmap.get("B"), ssm) or "").strip().upper()
             if customer["geen_meerkost_7016"] and cfg == "RAL 7016":
                 art_nr = get_cell_val(cmap.get("A"), ssm)
+                oms_cur = _norm_oms(get_cell_val(cmap.get("C"), ssm))
                 if (r_idx + 1) in rmap:
                     next_cmap = rmap[r_idx + 1][1]
-                    if get_cell_val(next_cmap.get("A"), ssm) == art_nr and price_col in next_cmap:
+                    next_cfg = str(get_cell_val(next_cmap.get("B"), ssm) or "").strip().upper()
+                    next_oms = _norm_oms(get_cell_val(next_cmap.get("C"), ssm))
+                    same_item = (get_cell_val(next_cmap.get("A"), ssm) == art_nr) and (
+                        not oms_cur or not next_oms or oms_cur == next_oms
+                    )
+                    if same_item and next_cfg in ("RAL 6005", "RAL 9005") and price_col in next_cmap:
                         p_6005 = get_cell_float(next_cmap[price_col], ssm)
                         if p_6005 is not None and price_col in cmap:
                             set_cell_number(cmap[price_col], p_6005)
@@ -1498,21 +2247,23 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
                     set_cell_number(cmap[price_col], p * (1.0 - vpi_disc))
 
     elif sh_name == "VPUB":
-        for r_idx in range(12, 55):
-            if r_idx not in rmap:
-                continue
+        vpub_rows = sorted(r for r in rmap.keys() if r >= 12)
+        for r_idx in vpub_rows:
             _, cmap = rmap[r_idx]
             if customer["special_vpu"] and "S" in cmap and "F" in cmap:
                 spec_p = get_cell_float(cmap["S"], ssm)
                 if spec_p is not None:
                     set_cell_number(cmap["F"], spec_p)
         if customer["geen_meerkost_7016"]:
-            for r_idx in range(12, 55):
-                if r_idx in rmap and (r_idx + 1) in rmap:
+            for r_idx in vpub_rows:
+                if (r_idx + 1) in rmap:
                     _, cmap = rmap[r_idx]
                     _, next_cmap = rmap[r_idx + 1]
                     cfg = str(get_cell_val(cmap.get("B"), ssm) or "").strip().upper()
-                    if cfg == "RAL 7016" and get_cell_val(cmap.get("A"), ssm) == get_cell_val(next_cmap.get("A"), ssm):
+                    next_cfg = str(get_cell_val(next_cmap.get("B"), ssm) or "").strip().upper()
+                    oms_cur = re.sub(r"[\s*]+", " ", str(get_cell_val(cmap.get("C"), ssm) or "").upper()).strip()
+                    next_oms = re.sub(r"[\s*]+", " ", str(get_cell_val(next_cmap.get("C"), ssm) or "").upper()).strip()
+                    if cfg == "RAL 7016" and next_cfg in ("RAL 6005", "RAL 9005") and (not oms_cur or oms_cur == next_oms):
                         p_6005 = get_cell_float(next_cmap.get("F"), ssm)
                         if p_6005 is not None and "F" in cmap:
                             set_cell_number(cmap["F"], p_6005)
@@ -1526,16 +2277,23 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
                     if str(get_cell_val(c_el, ssm) or "").strip().upper() == mode:
                         src_col = col_k
                         break
-            for r_idx in range(10, 41):
-                if r_idx in rmap:
-                    _, cmap = rmap[r_idx]
-                    spec_p = get_cell_float(cmap.get(src_col), ssm)
-                    if spec_p is not None and "H" in cmap:
-                        # Enkel kolom H (=/> 2 pallets) krijgt de speciale prijs; F (< 1 palet) en G (=1 palet) blijven standaard
-                        set_cell_number(cmap["H"], spec_p)
+            for r_idx in sorted(r for r in rmap.keys() if r >= 10):
+                _, cmap = rmap[r_idx]
+                spec_p = get_cell_float(cmap.get(src_col), ssm)
+                if spec_p is not None and "H" in cmap:
+                    # Enkel kolom H (=/> 2 pallets) krijgt de speciale prijs; F (< 1 palet) en G (=1 palet) blijven standaard
+                    set_cell_number(cmap["H"], spec_p)
+        last_content_row = max(
+            (
+                r_idx
+                for r_idx, (_, cmap) in rmap.items()
+                if any(str(get_cell_val(c_el, ssm) or "").strip() != "" for k, c_el in cmap.items() if k in ("A", "B", "C", "D"))
+            ),
+            default=45,
+        )
         sheet_data = sh_root.find(f"{{{NS_MAIN}}}sheetData")
         for r_idx in list(rmap.keys()):
-            if r_idx > 43:
+            if r_idx > last_content_row:
                 sheet_data.remove(rmap[r_idx][0])
                 del rmap[r_idx]
 
@@ -1547,36 +2305,64 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
                 set_cell_string(rmap[8][1]["H"], "Op aanvraag", ssm)
             else:
                 set_cell_number(rmap[8][1]["H"], pal_disc)
-        for r_idx in range(10, 23):
-            if r_idx not in rmap:
-                continue
+        for r_idx in sorted(r for r in rmap.keys() if r >= 10):
             _, cmap = rmap[r_idx]
             if "F" in cmap:
                 base_f = get_cell_float(cmap["F"], ssm)
                 if base_f is not None:
                     if customer["band_op_aanvraag"]:
                         set_cell_string(cmap["F"], "Op aanvraag", ssm)
-                        if "H" in cmap:
+                        if "H" in cmap and get_cell_float(cmap.get("G"), ssm) is not None:
                             set_cell_string(cmap["H"], "Op aanvraag", ssm)
                     else:
                         if stuk_disc > 0:
                             set_cell_number(cmap["F"], base_f * (1.0 - stuk_disc))
-                        if "H" in cmap:
+                        if "H" in cmap and get_cell_float(cmap.get("G"), ssm) is not None:
                             set_cell_number(cmap["H"], base_f * (1.0 - pal_disc))
 
     elif sh_name == "BPH":
         bph_disc = customer["korting_bph_pallet"]
         op_toeslag = customer["toeslag_op"]
-        for r_idx in range(9, 20):
-            if r_idx not in rmap:
-                continue
+        if 7 in rmap and "J" in rmap[7][1]:
+            set_cell_number(rmap[7][1]["J"], bph_disc)
+        for r_idx in sorted(r for r in rmap.keys() if r >= 9):
             _, cmap = rmap[r_idx]
             doos_h = get_cell_float(cmap.get("H"), ssm)
             if doos_h is not None:
-                if "F" in cmap:
+                set_cell_number(cmap["H"], doos_h)
+                if "F" in cmap and get_cell_float(cmap.get("E"), ssm) is not None:
                     set_cell_number(cmap["F"], doos_h * (1.0 + op_toeslag))
-                if "J" in cmap:
+                if "J" in cmap and get_cell_float(cmap.get("I"), ssm) is not None:
                     set_cell_number(cmap["J"], doos_h * (1.0 - bph_disc))
+
+    elif sh_name == "MAGNELUS":
+        d1 = customer["korting_ep_lt10"]
+        if 9 in rmap and "F" in rmap[9][1]:
+            set_cell_number(rmap[9][1]["F"], d1)
+        toebeh_title_row = None
+        for r_idx in sorted(rmap.keys()):
+            a_txt = str(get_cell_val(rmap[r_idx][1].get("A"), ssm) or "").strip().upper()
+            if "MAGNELUS TOEBEHOREN" in a_txt:
+                toebeh_title_row = r_idx
+                break
+        if toebeh_title_row is not None and "F" in rmap[toebeh_title_row][1]:
+            set_cell_number(rmap[toebeh_title_row][1]["F"], d1)
+
+        for r_idx in sorted(r for r in rmap.keys() if r >= 11):
+            if toebeh_title_row is not None and r_idx in (toebeh_title_row, toebeh_title_row + 1):
+                continue
+            _, cmap = rmap[r_idx]
+            if "E" not in cmap:
+                continue
+            bruto = get_cell_float(cmap["E"], ssm)
+            if bruto is not None:
+                set_cell_number(cmap["E"], bruto)
+                if "G" in cmap:
+                    if toebeh_title_row is not None and r_idx > toebeh_title_row + 1:
+                        qty = get_cell_float(cmap.get("F"), ssm) or 1.0
+                        set_cell_number(cmap["G"], (bruto * (1.0 - d1)) * qty)
+                    else:
+                        set_cell_number(cmap["G"], bruto * (1.0 - d1))
 
     elif sh_name in ("EP", "DP"):
         d1 = customer["korting_ep_lt10"]
@@ -1671,11 +2457,39 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
             else:
                 merge_parent.set("count", str(len(remaining_merges)))
 
+    max_c_idx = 1
+    max_r_idx = 1
+    for r_el in sh_root.findall(f".//{{{NS_MAIN}}}row"):
+        ri = int(r_el.attrib.get("r", "1"))
+        if ri > max_r_idx:
+            max_r_idx = ri
+        for c_el in r_el.findall(f"{{{NS_MAIN}}}c"):
+            c_let, _ = split_cell_ref(c_el.attrib.get("r", ""))
+            if c_let:
+                ci = col_to_idx(c_let)
+                if ci > max_c_idx:
+                    max_c_idx = ci
+
+    dim_el = sh_root.find(f"{{{NS_MAIN}}}dimension")
+    if dim_el is not None:
+        dim_el.set("ref", f"A1:{idx_to_col(max_c_idx)}{max_r_idx}")
+
     cols_el = sh_root.find(f"{{{NS_MAIN}}}cols")
     if cols_el is not None:
+        strip_indices = {col_to_idx(c) for c in cols_to_strip}
         for col_el in list(cols_el.findall(f"{{{NS_MAIN}}}col")):
             if col_el.attrib.get("hidden") in ("1", "true"):
                 cols_el.remove(col_el)
+                continue
+            try:
+                c_min = int(col_el.attrib.get("min", "1"))
+                c_max = int(col_el.attrib.get("max", "1"))
+                if strip_indices and all(ci in strip_indices for ci in range(c_min, c_max + 1)):
+                    cols_el.remove(col_el)
+                elif c_min <= max_c_idx < c_max:
+                    col_el.set("max", str(max_c_idx))
+            except ValueError:
+                pass
         if len(cols_el.findall(f"{{{NS_MAIN}}}col")) == 0:
             sh_root.remove(cols_el)
 
@@ -1692,6 +2506,11 @@ def apply_customer_to_sheet(sh_name, sh_root, customer, ssm, rp_netto_map, setti
                     v_el.text = str(ssm.get_or_add(v_el.text))
                 else:
                     del f_parent.attrib["t"]
+        # Zet oningevulde formulefouten (zoals #VALUE! op nieuwe artikelen) veilig om naar 'Op aanvraag'
+        ctype_now = f_parent.attrib.get("t", "")
+        v_now = str(get_cell_val(f_parent, ssm) or "").strip()
+        if ctype_now == "e" or v_now.startswith(("#VALUE!", "#REF!", "#NAME?", "#DIV/0!", "#N/A")):
+            set_cell_string(f_parent, "Op aanvraag", ssm)
 
 
 def generate_customer_workbook(customer, bron_path=None, out_dir=None, settings=None):
@@ -1987,11 +2806,27 @@ def generate_customer_eml(customer, xlsx_path, out_dir=None, settings=None):
     xlsx_filename = os.path.basename(xlsx_path)
     subj, html_body, plain_body = render_customer_mail_content(customer, xlsx_filename, settings=settings)
 
-    clean_klantnaam = customer["klantnaam"].replace(" (SPECIALS)", "").replace(" (STANDAARD_ROOD)", "")
+    clean_klantnaam = re.sub(
+        r"\s*\((?:STANDAARD_ROOD|CATEGORIE_BLAUW|SPECIALS|INACTIEF|SPORADISCH|STOPGEZET)\)\s*$",
+        "",
+        customer["klantnaam"],
+    )
     msg = EmailMessage()
-    msg["From"] = "Nick Cuppers <Nick@vandermaesen-nv.com>"
-    to_email = customer.get("email") or f"info@{re.sub(r'[^a-z0-9]', '', clean_klantnaam.lower())}.be"
-    msg["To"] = f"{clean_klantnaam} <{to_email}>"
+    msg["From"] = formataddr(("Nick Cuppers", "Nick@vandermaesen-nv.com"))
+    email_list = parse_email_list(customer.get("email", ""))
+    if not email_list:
+        fallback_addr = f"info@{re.sub(r'[^a-z0-9]', '', clean_klantnaam.lower())}.be"
+        msg["To"] = formataddr((clean_klantnaam, fallback_addr))
+    elif len(email_list) == 1:
+        msg["To"] = formataddr((clean_klantnaam, email_list[0]))
+    else:
+        persons = split_contact_persons(customer.get("contactpersoon", ""))
+        if len(persons) == len(email_list):
+            msg["To"] = ", ".join(formataddr((p, addr)) for p, addr in zip(persons, email_list))
+        else:
+            first_part = formataddr((clean_klantnaam, email_list[0]))
+            rest_parts = ", ".join(email_list[1:])
+            msg["To"] = f"{first_part}, {rest_parts}"
     msg["Date"] = formatdate(localtime=True)
     msg["Subject"] = subj
     msg["X-Unsent"] = "1"
@@ -2029,10 +2864,10 @@ def generate_customer_eml(customer, xlsx_path, out_dir=None, settings=None):
 # ==============================================================================
 
 D365_TAB_ORDER = [
-    "RP", "SP", "TOEBEH", "DS 2D", "PREST 3D", "VPI", "VPZ", "VPUS", "VPUB",
-    "VP + VOET", "SKP", "VDM GP", "VLP GP", "MEHA GP", "VDM BAND", "BPH",
-    "EP", "DP", "EPDS", "DPDS", "VPB", "RP SCHETS", "RP PRES", "PK", "PK DS",
-    "PP SETS", "SLOTEN",
+    "RP", "RP V 2", "RP V 30", "RP VP 1", "SP", "TOEBEH", "DS 2D", "PREST 3D",
+    "VPI", "VPZ", "VPUS", "VPUB", "VP + VOET", "SKP", "VDM GP", "VLP GP",
+    "MEHA GP", "VDM BAND", "BPH", "EP", "DP", "EPDS", "DPDS", "MAGNELUS",
+    "VPB", "RP SCHETS", "RP PRES", "PK", "PK DS", "PP SETS", "SLOTEN",
 ]
 
 
@@ -2097,8 +2932,10 @@ def generate_dynamics_fo_export(customers=None, bron_path=None, out_dir=None, se
             for grp in ("RP", "SP"):
                 if grp in c["tabbladen"]:
                     disc_rows.append(["Table", knr, knaam, "Group", grp, 1, round(c["korting_rp"] * 100, 2), bdat_iso, c["korting_rp_note"]])
-        if c["korting_vpi"] != 0 and "VPI" in c["tabbladen"]:
-            disc_rows.append(["Table", knr, knaam, "Group", "VPI", 1, round(c["korting_vpi"] * 100, 2), bdat_iso, ""])
+        if c["korting_vpi"] != 0:
+            for grp in ("VPI", "VPZ"):
+                if grp in c["tabbladen"]:
+                    disc_rows.append(["Table", knr, knaam, "Group", grp, 1, round(c["korting_vpi"] * 100, 2), bdat_iso, c.get("korting_vpi_note", "")])
         if "VDM BAND" in c["tabbladen"] and not c["band_op_aanvraag"]:
             if c["korting_band_stuk"] > 0:
                 disc_rows.append(["Table", knr, knaam, "Group", "VDMBAND", 1, round(c["korting_band_stuk"] * 100, 2), bdat_iso, "Stukkorting"])
@@ -2108,12 +2945,14 @@ def generate_dynamics_fo_export(customers=None, bron_path=None, out_dir=None, se
             disc_rows.append(["Table", knr, knaam, "Group", "BPH", 600, round(c["korting_bph_pallet"] * 100, 2), bdat_iso, "Volle pallet"])
         if c["korting_ep_lt10"] > 0 or c["korting_ep_ge10"] > 0:
             poort_groups = [("EP", "EP", 1, 10), ("DP", "DP", 1, 10), ("EPDS", "EPDS", 1, 10), ("DPDS", "DPDS", 1, 10)]
-            if c["pk_apart"]:
+            if c["pk_apart"] or any(t in c["tabbladen"] for t in ("PK", "PK DS", "PP SETS", "SLOTEN")):
                 poort_groups += [("PK", "PK", 1, 10), ("PK DS", "PKDS", 1, 10), ("PP SETS", "PP", 1, 30), ("SLOTEN", "SLOT", 1, 30)]
             for tab_name, grp_code, min1, min2 in poort_groups:
                 if tab_name in c["tabbladen"]:
                     disc_rows.append(["Table", knr, knaam, "Group", grp_code, min1, round(c["korting_ep_lt10"] * 100, 2), bdat_iso, f"Afname < {min2}"])
                     disc_rows.append(["Table", knr, knaam, "Group", grp_code, min2, round(c["korting_ep_ge10"] * 100, 2), bdat_iso, f"Afname >= {min2}"])
+            if "MAGNELUS" in c["tabbladen"]:
+                disc_rows.append(["Table", knr, knaam, "Group", "MAGNELUS", 1, round(c["korting_ep_lt10"] * 100, 2), bdat_iso, "Afname per stuk"])
 
     # 2. Brutoprijzen + staffels uit bronfile (exacte opbouw zoals Nicks Importlijst prijzen)
     staffel_rows = [[
@@ -2130,6 +2969,14 @@ def generate_dynamics_fo_export(customers=None, bron_path=None, out_dir=None, se
         "Staffel 2: Bruto prijs",
     ]]
     d365_import_entries = []
+    nog_aanmaken_rows = [[
+        "Tabblad",
+        "Status Artikelnr",
+        "Configuratie (F&O)",
+        "Omschrijving",
+        "Verpakking / Aantal",
+        "Brutoprijs Bron (€)",
+    ]]
 
     with zipfile.ZipFile(bron_path, "r") as z:
         ssm = SharedStringsManager(z.read("xl/sharedStrings.xml"))
@@ -2180,6 +3027,41 @@ def generate_dynamics_fo_export(customers=None, bron_path=None, out_dir=None, se
                     oms = str(get_cell_val(cmap.get("C"), ssm) or "").strip()
 
                 if not re.match(r"^[PE]\d{5,7}$", art_nr):
+                    if "aanmaken" in art_nr.lower():
+                        # Verzamel werklijst met nog aan te maken F&O-artikelen voor Nick / Bart
+                        if sh_name in ("RP V 2", "RP V 30", "RP VP 1"):
+                            na_qty = get_cell_float(cmap.get("G"), ssm)
+                            p_h = get_cell_float(cmap.get("H"), ssm)
+                            p_i = get_cell_float(cmap.get("I"), ssm) or 0.0
+                            na_price = round(p_h + p_i, 4) if p_h is not None else ""
+                        elif sh_name in ("VDM GP", "VLP GP"):
+                            na_qty = get_cell_float(cmap.get("F"), ssm)
+                            p_g = get_cell_float(cmap.get("G"), ssm)
+                            na_price = round(p_g, 4) if p_g is not None else ""
+                        elif sh_name == "VPUS":
+                            na_qty = get_cell_float(cmap.get("H"), ssm)
+                            p_i = get_cell_float(cmap.get("I"), ssm)
+                            na_price = round(p_i, 4) if p_i is not None else ""
+                        elif sh_name in ("EP", "DP", "EPDS", "DPDS", "MAGNELUS"):
+                            na_qty = get_cell_float(cmap.get("F"), ssm) or 1
+                            p_e = get_cell_float(cmap.get("E"), ssm)
+                            na_price = round(p_e, 4) if p_e is not None else "Op aanvraag"
+                        elif sh_name == "PP SETS":
+                            na_qty = get_cell_float(cmap.get("F"), ssm)
+                            p_g = get_cell_float(cmap.get("G"), ssm)
+                            na_price = round(p_g, 4) if p_g is not None else ""
+                        else:
+                            na_qty = get_cell_float(cmap.get("E"), ssm)
+                            p_f = get_cell_float(cmap.get("F"), ssm)
+                            na_price = round(p_f, 4) if p_f is not None else ""
+                        nog_aanmaken_rows.append([
+                            sh_name,
+                            art_nr,
+                            map_d365fo_config(cfg_raw, sh_name, art_nr),
+                            oms,
+                            int(na_qty) if isinstance(na_qty, (int, float)) else "",
+                            na_price,
+                        ])
                     continue
 
                 # Verzamel tot 4 staffels: [stuk, vol_pak, staffel_1, staffel_2]
@@ -2194,6 +3076,20 @@ def generate_dynamics_fo_export(customers=None, bron_path=None, out_dir=None, se
                     if q_pak is not None and p_pak is not None:
                         s0 = (1, round(p_pak * 1.05, 6))
                         s1 = (int(q_pak), round(p_pak, 6))
+                elif sh_name in ("RP V 2", "RP V 30", "RP VP 1"):
+                    q_pak = get_cell_float(cmap.get("G"), ssm)
+                    p_h = get_cell_float(cmap.get("H"), ssm)
+                    p_i = get_cell_float(cmap.get("I"), ssm) or 0.0
+                    if q_pak is not None and p_h is not None:
+                        p_tot = p_h + p_i
+                        if sh_name != "RP V 30" and int(q_pak) > 1:
+                            s0 = (1, round(p_tot * 1.05, 6))
+                        s1 = (int(q_pak), round(p_tot, 6))
+                elif sh_name == "MAGNELUS":
+                    q_m = get_cell_float(cmap.get("F"), ssm) or 1
+                    p_m = get_cell_float(cmap.get("E"), ssm)
+                    if p_m is not None:
+                        s0 = (int(q_m), round(p_m, 6))
                 elif sh_name in ("DS 2D", "PREST 3D", "VPZ", "VPI", "VPUB"):
                     q_pak = get_cell_float(cmap.get("E"), ssm)
                     p_pak = get_cell_float(cmap.get("F"), ssm)
@@ -2311,14 +3207,14 @@ def generate_dynamics_fo_export(customers=None, bron_path=None, out_dir=None, se
         d365_import_rows.append([art_nr, d365_cfg, q_val, p_val, oms, bdat_eu])
 
     out_xlsx = os.path.join(out_dir, f"Dynamics_FO_Importlijst_prijzen_{dvars['datum_code']}.xlsx")
-    build_clean_xlsx_from_rows(
-        [
-            ("1_D365FO_Importlijst", d365_import_rows),
-            ("2_Brutoprijzen_Staffels", staffel_rows),
-            ("3_D365FO_Klantkortingen", disc_rows),
-        ],
-        out_xlsx,
-    )
+    sheets_out = [
+        ("1_D365FO_Importlijst", d365_import_rows),
+        ("2_Brutoprijzen_Staffels", staffel_rows),
+        ("3_D365FO_Klantkortingen", disc_rows),
+    ]
+    if len(nog_aanmaken_rows) > 1:
+        sheets_out.append(("4_Nog_Aan_Te_Maken_FO", nog_aanmaken_rows))
+    build_clean_xlsx_from_rows(sheets_out, out_xlsx)
     return out_xlsx
 
 
